@@ -2,6 +2,7 @@
 
 use App\Models\FlightSearch;
 use App\Models\FlightSearchResult;
+use App\Services\HomeDealExpiryAlerts;
 use App\Services\TravelFlexApplicationService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -39,6 +40,17 @@ Artisan::command('travelflex:send-repayment-reminders {--dry-run : List what wou
 
     $this->info("TravelFlex repayment reminders sent: {$sent['reminders']}. Overdue alerts sent: {$sent['alerts']}.");
 })->purpose('Send TravelFlex repayment reminder emails');
+
+Artisan::command('deals:alert-expiring', function () {
+    $sent = app(HomeDealExpiryAlerts::class)->run();
+
+    $this->info("Home page deals about to end, admins alerted: {$sent}.");
+})->purpose('Alert the admins when a home page deal ends in 7, 3 or 1 days');
+
+Schedule::command('deals:alert-expiring')
+    ->dailyAt('08:00')
+    ->timezone('Africa/Lagos')
+    ->withoutOverlapping(30);
 
 Schedule::command('travelflex:send-repayment-reminders')
     ->dailyAt('08:00')

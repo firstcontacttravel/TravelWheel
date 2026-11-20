@@ -22,6 +22,15 @@ class HomeDeal extends Model
             }
         };
 
+        // A new end date gets its own 7, 3 and 1 day alerts. Written directly: a copy
+        // loaded before an alert went out still thinks none was sent, so wouldn't save it.
+        static::saved(function (self $deal): void {
+            if ($deal->wasChanged('ends_on')) {
+                static::query()->whereKey($deal->getKey())->update(['expiry_alerted_days' => null]);
+                $deal->setAttribute('expiry_alerted_days', null)->syncOriginalAttribute('expiry_alerted_days');
+            }
+        });
+
         static::updated(function (self $deal) use ($forget): void {
             if ($deal->wasChanged('image')) {
                 $forget($deal->getOriginal('image'));
@@ -38,6 +47,7 @@ class HomeDeal extends Model
             'ends_on' => 'date',
             'is_active' => 'boolean',
             'sort_order' => 'integer',
+            'expiry_alerted_days' => 'integer',
         ];
     }
 
@@ -58,5 +68,22 @@ class HomeDeal extends Model
     public function hasEnded(): bool
     {
         return $this->ends_on !== null && $this->ends_on->lt(today());
+    }
+
+    /** Whole days until its last day: 0 on the last day, null with no end date. */
+    public function daysLeft(): ?int
+    {
+        return $this->ends_on ? (int) today()->diffInDays($this->ends_on, false) : null;
+    }
+
+    /** "ends today", "ends tomorrow", "ends in 3 days". */
+    public function endsInWords(): string
+    {
+        return match ($days = $this->daysLeft()) {
+            null => 'has no end date',
+            0 => 'ends today',
+            1 => 'ends tomorrow',
+            default => $days < 0 ? 'has ended' : "ends in {$days} days",
+        };
     }
 }

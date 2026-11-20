@@ -23,6 +23,8 @@ return new class extends Migration
             $table->string('note', 60)->nullable();
             $table->string('link')->nullable();
             $table->date('ends_on')->nullable();
+            // The last "ends in 7, 3 or 1 days" alert sent to the admins; cleared when the date moves
+            $table->unsignedTinyInteger('expiry_alerted_days')->nullable();
             $table->boolean('is_active')->default(true);
             $table->unsignedInteger('sort_order')->default(0);
             $table->timestamps();

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Mail\BookingPendingMail;
 use App\Mail\ETicketMail;
 use App\Mail\FlightSupplierAlertMail;
+use App\Mail\HomeDealExpiringMail;
 use App\Mail\PaymentReceiptMail;
 use App\Mail\TravelFlexInstalmentPaidMail;
 use App\Mail\TravelFlexOverdueAlertMail;
@@ -19,6 +20,7 @@ use App\Models\CompanyUser;
 use App\Models\Escalation;
 use App\Models\FlightBooking;
 use App\Models\FlightSupplierEvent;
+use App\Models\HomeDeal;
 use App\Models\NotificationOutbox;
 use App\Models\TravelFlexApplication;
 use App\Models\TravelFlexInstalmentPayment;
@@ -58,6 +60,8 @@ class DurableMailService
     public const WORK_ESCALATION = 'work_escalation';
 
     public const WORK_DEADLINE = 'work_deadline';
+
+    public const HOME_DEAL_EXPIRING = 'home_deal_expiring';
 
     public const STATUS_CANCELLED = 'cancelled';
 
@@ -340,6 +344,7 @@ class DurableMailService
             self::FLIGHT_SUPPLIER_ALERT => new FlightSupplierAlertMail($this->supplierEvent($related)),
             self::WORK_ESCALATION => new WorkEscalationMail($this->escalation($related), (string) ($payload['event'] ?? 'raised')),
             self::WORK_DEADLINE => new WorkDeadlineMail($this->workItem($related), (string) ($payload['event'] ?? 'missed')),
+            self::HOME_DEAL_EXPIRING => new HomeDealExpiringMail($this->homeDeal($related)),
             default => throw new \RuntimeException("Unsupported durable email kind [{$message->kind}]."),
         };
     }
@@ -375,6 +380,15 @@ class DurableMailService
     {
         if (! $model instanceof TravelFlexInstalmentPayment) {
             throw new \RuntimeException('Durable email requires a TravelFlex instalment payment.');
+        }
+
+        return $model;
+    }
+
+    private function homeDeal(Model $model): HomeDeal
+    {
+        if (! $model instanceof HomeDeal) {
+            throw new \RuntimeException('Durable email requires a home page deal.');
         }
 
         return $model;
