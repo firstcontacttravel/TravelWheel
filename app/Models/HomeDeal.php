@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
+
+/** A card in the Deals section of the home page. */
+class HomeDeal extends Model
+{
+    public const KINDS = ['Flight', 'Hotel', 'Holiday', 'Visa', 'Car Hire', 'Lounge', 'Tour'];
+
+    protected $fillable = ['kind', 'title', 'image', 'price', 'note', 'link', 'ends_on', 'is_active', 'sort_order'];
+
+    /** Removes a photo staff uploaded once it's replaced or its deal deleted; the original pictures are left alone. */
+    protected static function booted(): void
+    {
+        $forget = function (?string $path): void {
+            if ($path && str_starts_with($path, 'deals/')) {
+                Storage::disk('fleet_assets')->delete($path);
+            }
+        };
+
+        static::updated(function (self $deal) use ($forget): void {
+            if ($deal->wasChanged('image')) {
+                $forget($deal->getOriginal('image'));
+            }
+        });
+
+        static::deleted(fn (self $deal) => $forget($deal->image));
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'price' => 'decimal:2',
+            'ends_on' => 'date',
+            'is_active' => 'boolean',
+            'sort_order' => 'integer',
+        ];
+    }
+
+    /** Switched on, and not past its last day. */
+    public function scopeShowing(Builder $query): Builder
+    {
+        return $query->where('is_active', true)
+            ->where(fn (Builder $q) => $q->whereNull('ends_on')->orWhereDate('ends_on', '>=', today()))
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function imageUrl(): string
+    {
+        return asset('assets/'.ltrim($this->image, '/'));
+    }
+
+    public function hasEnded(): bool
+    {
+        return $this->ends_on !== null && $this->ends_on->lt(today());
+    }
+}
