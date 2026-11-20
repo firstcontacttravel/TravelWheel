@@ -27,6 +27,8 @@ return new class extends Migration
             $table->unsignedTinyInteger('expiry_alerted_days')->nullable();
             $table->boolean('is_active')->default(true);
             $table->unsignedInteger('sort_order')->default(0);
+            // The member of staff who added it, told with the admins when it's about to end
+            $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
         });
 

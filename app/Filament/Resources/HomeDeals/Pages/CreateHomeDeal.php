@@ -14,6 +14,7 @@ class CreateHomeDeal extends CreateRecord
     protected function mutateFormDataBeforeCreate(array $data): array
     {
         $data['sort_order'] = (int) HomeDeal::max('sort_order') + 1;
+        $data['created_by'] = auth()->id();
 
         return $data;
     }

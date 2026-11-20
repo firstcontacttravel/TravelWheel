@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Storage;
 
 /** A card in the Deals section of the home page. */
@@ -11,7 +12,12 @@ class HomeDeal extends Model
 {
     public const KINDS = ['Flight', 'Hotel', 'Holiday', 'Visa', 'Car Hire', 'Lounge', 'Tour'];
 
-    protected $fillable = ['kind', 'title', 'image', 'price', 'note', 'link', 'ends_on', 'is_active', 'sort_order'];
+    protected $fillable = ['kind', 'title', 'image', 'price', 'note', 'link', 'ends_on', 'is_active', 'sort_order', 'created_by'];
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
 
     /** Removes a photo staff uploaded once it's replaced or its deal deleted; the original pictures are left alone. */
     protected static function booted(): void

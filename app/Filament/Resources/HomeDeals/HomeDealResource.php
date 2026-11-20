@@ -82,7 +82,7 @@ class HomeDealResource extends Resource
                 ->maxLength(255),
             DatePicker::make('ends_on')
                 ->label('Show until')
-                ->helperText('Optional. The deal leaves the home page after this day. The admins are alerted 7, 3 and 1 days before.')
+                ->helperText('Optional. The deal leaves the home page after this day. The admins and whoever added it are alerted 7, 3 and 1 days before.')
                 ->native(false)
                 ->minDate(fn (?HomeDeal $record) => $record?->ends_on?->isPast() ? null : today()),
             Toggle::make('is_active')
@@ -116,6 +116,7 @@ class HomeDealResource extends Resource
                         ($record->daysLeft() ?? 99) <= 7 => ucfirst($record->endsInWords()),
                         default => null,
                     }),
+                TextColumn::make('creator.name')->label('Added by')->placeholder('—')->toggleable(),
                 ToggleColumn::make('is_active')->label('Showing'),
             ])
             ->recordActions([

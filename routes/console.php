@@ -44,7 +44,7 @@ Artisan::command('travelflex:send-repayment-reminders {--dry-run : List what wou
 Artisan::command('deals:alert-expiring', function () {
     $sent = app(HomeDealExpiryAlerts::class)->run();
 
-    $this->info("Home page deals about to end, admins alerted: {$sent}.");
+    $this->info("Home page deals about to end, admins and the staff who added them alerted: {$sent}.");
 })->purpose('Alert the admins when a home page deal ends in 7, 3 or 1 days');
 
 Schedule::command('deals:alert-expiring')

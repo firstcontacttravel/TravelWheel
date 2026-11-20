@@ -91,6 +91,46 @@ class HomeDealExpiryAlertsTest extends TestCase
         $this->assertSame(0, $this->alertNow());
     }
 
+    public function test_whoever_added_the_deal_is_told_with_the_admins(): void
+    {
+        $adder = User::factory()->create(['email' => 'ada@travelwheel.test', 'department_id' => Department::where('slug', 'customer-support')->value('id')]);
+        $this->deal(3, ['created_by' => $adder->id]);
+
+        $this->alertNow();
+
+        $this->assertSame(1, $adder->notifications()->count());
+        $this->assertSame(1, $this->ceo->notifications()->count());
+        $this->assertEqualsCanonicalizing(['ceo@travelwheel.test', 'ada@travelwheel.test'], NotificationOutbox::query()->pluck('recipient')->all());
+        $this->assertStringContainsString('Added by', (new HomeDealExpiringMail(HomeDeal::sole()))->render());
+    }
+
+    public function test_an_admin_who_added_the_deal_gets_one_copy_and_a_deactivated_adder_none(): void
+    {
+        $this->deal(1, ['created_by' => $this->ceo->id]);
+        $gone = User::factory()->create(['email' => 'gone@travelwheel.test', 'deactivated_at' => now()]);
+        $this->deal(1, ['title' => 'Other', 'created_by' => $gone->id]);
+
+        $this->alertNow();
+
+        $this->assertSame(2, $this->ceo->notifications()->count(), 'One per deal');
+        $this->assertSame(['ceo@travelwheel.test'], NotificationOutbox::query()->distinct()->pluck('recipient')->all());
+        $this->assertSame(2, NotificationOutbox::query()->count());
+    }
+
+    public function test_the_staff_member_who_adds_a_deal_is_recorded(): void
+    {
+        $adder = User::factory()->create(['department_id' => Department::where('slug', 'operations')->value('id')]);
+        $this->actingAs($adder);
+        \Illuminate\Support\Facades\Storage::fake('fleet_assets');
+
+        \Livewire\Livewire::test(\App\Filament\Resources\HomeDeals\Pages\CreateHomeDeal::class)
+            ->fillForm(['image' => \Illuminate\Http\UploadedFile::fake()->image('d.jpg'), 'kind' => 'Flight', 'title' => 'Lagos - Accra'])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame($adder->id, HomeDeal::where('title', 'Lagos - Accra')->sole()->created_by);
+    }
+
     public function test_only_admins_hear_about_it(): void
     {
         $listed = User::factory()->create(['email' => 'boss@travelwheel.test']);
@@ -126,6 +166,6 @@ class HomeDealExpiryAlertsTest extends TestCase
     {
         $this->deal(1);
 
-        $this->artisan('deals:alert-expiring')->expectsOutputToContain('admins alerted: 1')->assertSuccessful();
+        $this->artisan('deals:alert-expiring')->expectsOutputToContain('alerted: 1')->assertSuccessful();
     }
 }

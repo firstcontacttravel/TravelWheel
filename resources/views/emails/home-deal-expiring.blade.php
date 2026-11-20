@@ -16,6 +16,9 @@
             <x-mail.row label="Price from">&#8358;{{ number_format((float) $deal->price) }}</x-mail.row>
         @endif
         <x-mail.row label="Last day shown">{{ $lastDay }}</x-mail.row>
+        @if ($deal->creator)
+            <x-mail.row label="Added by">{{ $deal->creator->name }}</x-mail.row>
+        @endif
     </x-mail.rows>
 
     <x-mail.button :url="$adminUrl">Open the deal</x-mail.button>

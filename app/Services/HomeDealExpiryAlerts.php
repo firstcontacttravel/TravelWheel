@@ -11,7 +11,7 @@ use Illuminate\Support\Collection;
 use Throwable;
 
 /**
- * Tells the admins, in the admin's bell and by email, that a home page deal is
+ * Tells the admins and whoever added the deal, in the admin's bell and by email, that a home page deal is
  * about to leave the page: 7, 3 and 1 days before its last day. Each alert
  * goes out once; a run that was missed catches up with the latest one only.
  */
@@ -28,7 +28,7 @@ class HomeDealExpiryAlerts
         $admins = $this->admins();
         $sent = 0;
 
-        HomeDeal::query()->showing()->whereNotNull('ends_on')->get()
+        HomeDeal::query()->showing()->whereNotNull('ends_on')->with('creator')->get()
             ->each(function (HomeDeal $deal) use ($admins, &$sent): void {
                 $step = $this->stepDue($deal);
                 if ($step === null) {
@@ -39,8 +39,9 @@ class HomeDealExpiryAlerts
                 $deal->forceFill(['expiry_alerted_days' => $step])->saveQuietly();
                 $sent++;
 
-                if ($admins->isNotEmpty()) {
-                    $this->alert($deal, $admins);
+                $people = $this->recipients($deal, $admins);
+                if ($people->isNotEmpty()) {
+                    $this->alert($deal, $people);
                 }
             });
 
@@ -67,6 +68,22 @@ class HomeDealExpiryAlerts
             ->whereNull('deactivated_at')
             ->where(fn ($query) => $query->where('is_admin', true)->orWhereIn('email', config('travelwheel.admin_emails', [])))
             ->get();
+    }
+
+    /**
+     * The admins, and the member of staff who added the deal, once each.
+     *
+     * @return Collection<int, User>
+     */
+    public function recipients(HomeDeal $deal, ?Collection $admins = null): Collection
+    {
+        $people = ($admins ?? $this->admins())->values();
+
+        if ($deal->creator && ! $deal->creator->isDeactivated()) {
+            $people->push($deal->creator);
+        }
+
+        return $people->unique('id')->values();
     }
 
     private function alert(HomeDeal $deal, Collection $admins): void
