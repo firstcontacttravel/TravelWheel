@@ -123,6 +123,8 @@ class AdminPanelProvider extends PanelProvider
                 NavigationGroup::make('Travel Connections')->icon(Heroicon::OutlinedTruck),
                 NavigationGroup::make('Airport Services')->icon(Heroicon::OutlinedSparkles),
                 NavigationGroup::make('Insights')->icon(Heroicon::OutlinedChartBar),
+                // What the public website shows, such as the home page deals
+                NavigationGroup::make('Website')->icon(Heroicon::OutlinedGlobeAlt),
                 // Staff, departments and the activity log. Only the CEO sees it.
                 NavigationGroup::make('Team')->icon(Heroicon::OutlinedUserGroup),
                 NavigationGroup::make('System')->icon(Heroicon::OutlinedCog6Tooth),
