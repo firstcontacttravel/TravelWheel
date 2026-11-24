@@ -282,6 +282,18 @@ class StaffBooking extends Model
         return $status === 'successful' ? 'paid' : ($status ?: null);
     }
 
+    /** When it must be paid by: a held flight's ticketing deadline, or a visa application's expiry. Others wait. */
+    public function payBy(): ?\Carbon\CarbonInterface
+    {
+        $booking = $this->bookable;
+
+        return match (true) {
+            $booking instanceof FlightBooking => $booking->tkt_time_limit,
+            $booking instanceof VisaApplication => $booking->expires_at,
+            default => null,
+        };
+    }
+
     public function isAwaitingPayment(): bool
     {
         return $this->paymentState() === 'pending';

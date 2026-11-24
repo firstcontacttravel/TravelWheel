@@ -66,6 +66,8 @@
 
 .tc-page {
     display: grid;
+    /* minmax(0, …): a wide table inside must scroll on its own, not stretch the page past a phone's edge */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--tc-space-5);
 }
 
@@ -166,6 +168,118 @@
     color: var(--tc-text-secondary);
     font-size: var(--tc-text-small);
 }
+
+/* ── Launcher ─────────────────────────────────────────────────────────────
+   A page that starts things (New Booking): each choice is a row-sized card
+   with an icon, a name and one line on what it's for, in labelled groups.
+   Hover lifts the border and tints the icon, so the whole card reads as one
+   target rather than a link hidden in text. */
+
+.tc-launch {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: var(--tc-space-5) var(--tc-space-4);
+    align-items: start;
+}
+
+.tc-launch-group-title {
+    margin: 0 0 var(--tc-space-3);
+    color: var(--tc-text-tertiary);
+    font-size: var(--tc-text-micro);
+    line-height: var(--tc-leading-micro);
+    font-weight: var(--tc-weight-semibold);
+    letter-spacing: var(--tc-tracking-wide);
+    text-transform: uppercase;
+}
+
+.tc-launch-grid {
+    display: grid;
+    gap: var(--tc-space-2);
+}
+
+.tc-launch-item {
+    display: flex;
+    align-items: center;
+    gap: var(--tc-space-3);
+    min-width: 0;
+    padding: var(--tc-space-3) var(--tc-space-4);
+    border: 1px solid var(--tc-border-subtle);
+    border-radius: var(--tc-radius-md);
+    background: var(--tc-bg-surface);
+    color: var(--tc-text-primary);
+    text-decoration: none;
+    transition: border-color 120ms var(--tc-ease-standard), background-color 120ms var(--tc-ease-standard);
+}
+
+.tc-launch-item:hover {
+    border-color: var(--tc-border-strong);
+    background: var(--tc-bg-hover);
+}
+
+.tc-launch-item:focus-visible {
+    outline: none;
+    box-shadow: var(--tc-focus-ring);
+}
+
+.tc-launch-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--tc-radius-md);
+    background: var(--tc-bg-selected);
+    color: var(--tc-text-brand);
+    transition: background-color 120ms var(--tc-ease-standard), color 120ms var(--tc-ease-standard);
+}
+
+.tc-launch-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.tc-launch-item:hover .tc-launch-icon {
+    background: var(--tc-action-bg);
+    color: var(--tc-action-text);
+}
+
+.tc-launch-text {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+}
+
+.tc-launch-name {
+    font-size: var(--tc-text-body);
+    line-height: var(--tc-leading-body);
+    font-weight: var(--tc-weight-semibold);
+}
+
+.tc-launch-note {
+    color: var(--tc-text-secondary);
+    font-size: var(--tc-text-small);
+    line-height: var(--tc-leading-small);
+}
+
+.tc-launch-go {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--tc-text-tertiary);
+    transition: transform 120ms var(--tc-ease-standard), color 120ms var(--tc-ease-standard);
+}
+
+.tc-launch-item:hover .tc-launch-go {
+    color: var(--tc-text-brand);
+    transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tc-launch-item:hover .tc-launch-go { transform: none; }
+}
+
 
 /* ── Data table inside a custom page ──────────────────────────────────────
    Deliberately the same geometry as the resource tables in table.css: a

@@ -16,7 +16,7 @@
     "src": "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"
   },
   "resources/css/admin/system.css": {
-    "file": "assets/system-CnPde4xG.css",
+    "file": "assets/system-Dtt4aUJe.css",
     "src": "resources/css/admin/system.css",
     "isEntry": true,
     "name": "system",
@@ -25,7 +25,7 @@
     ]
   },
   "resources/css/app.css": {
-    "file": "assets/app-g4MjOX7y.css",
+    "file": "assets/app-OxoAdSc9.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -34,7 +34,7 @@
     ]
   },
   "resources/css/filament/admin/theme.css": {
-    "file": "assets/theme-B1UQlpsK.css",
+    "file": "assets/theme-jqtdpIPr.css",
     "src": "resources/css/filament/admin/theme.css",
     "isEntry": true,
     "name": "theme",
