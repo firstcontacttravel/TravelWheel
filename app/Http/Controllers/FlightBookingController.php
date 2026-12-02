@@ -463,6 +463,10 @@ class FlightBookingController extends Controller
                     return $this->_stopBeforePayment($booking, $refreshed);
                 }
 
+                if ($lower = $this->_passOnLowerFare($booking->fresh(), $refreshed['flight'])) {
+                    return $lower;
+                }
+
                 $booking = $booking->fresh();
             }
 
@@ -605,6 +609,43 @@ class FlightBookingController extends Controller
     }
 
     /**
+     * The fare has fallen since the customer saw it, by more than currency
+     * rounding: they pay the lower one. Back to the payment page first, so
+     * nobody is sent to pay an amount they haven't seen.
+     */
+    private function _passOnLowerFare(FlightBooking $booking, array $fresh): ?\Illuminate\Http\RedirectResponse
+    {
+        $old = (float) data_get($booking->flight_snapshot, 'price', 0);
+        $new = (float) ($fresh['price'] ?? 0);
+
+        if ($new <= 0 || $old - $new <= (float) config('flights.platform_hold.price_tolerance', 50)) {
+            return null;
+        }
+
+        // A card attempt at the old price may have gone through.
+        if ($stopped = $this->_stopIfCardAlreadyUsed($booking)) {
+            return $stopped;
+        }
+
+        app(FlightPlatformHold::class)->adoptAcceptedPrice($booking, $fresh);
+        $booking->refresh();
+        $this->_logForCustomer('flight_lower_fare_applied', 'The fare fell before payment, and '.$booking->booking_ref.' was lowered to match', $booking, [
+            'old_fare' => $old,
+            'fare' => $new,
+            'total' => (float) $booking->total_price,
+        ]);
+
+        session(['bookingFlight' => $booking->flight_snapshot, 'flightBookingDbId' => $booking->id, 'bookingRef' => $booking->booking_ref]);
+
+        return redirect()->route('flights.payment.gateway')->with('status', sprintf(
+            'Good news: the fare has dropped from ₦%s to ₦%s. Your new total is ₦%s. Nothing has been charged yet, so please pay when you are ready.',
+            number_format($old, 2),
+            number_format($new, 2),
+            number_format($this->_fullPayableAmount($booking), 2),
+        ));
+    }
+
+    /**
      * $otherFare: the fare being offered instead, when the customer's own has
      * gone. Kept in the session, so the browser can't change what is agreed.
      */
@@ -740,8 +781,14 @@ class FlightBookingController extends Controller
             'after' => ['fare' => $after['price'] ?? null] + FareConditions::describe($after),
         ];
 
+        $this->_logForCustomer('flight_other_fare_accepted', $description, $booking, $details);
+    }
+
+    /** On the booking's history, under the company user if one is booking. */
+    private function _logForCustomer(string $action, string $description, FlightBooking $booking, array $details = []): void
+    {
         if ($companyUser = app(CorporateContext::class)->user()) {
-            ActivityLog::recordForCompanyUser($companyUser, 'flight_other_fare_accepted', $description, $booking, $details);
+            ActivityLog::recordForCompanyUser($companyUser, $action, $description, $booking, $details);
 
             return;
         }
@@ -749,12 +796,117 @@ class FlightBookingController extends Controller
         // Written directly: record() would credit a member of staff who is
         // signed in to the same browser with the customer's choice.
         ActivityLog::query()->create([
-            'action' => 'flight_other_fare_accepted',
+            'action' => $action,
             'description' => $description,
             'subject_type' => $booking->getMorphClass(),
             'subject_id' => $booking->getKey(),
             'properties' => $details,
         ]);
+    }
+
+    // =========================================================================
+    //  A card payment on a reference the booking has since replaced
+    // =========================================================================
+
+    /**
+     * A booking holds one payment reference, and a new amount needs a new one.
+     * The customer can still have the old payment page open, so the old
+     * reference is kept for _latePayment() to recognise.
+     */
+    private function _rememberReplacedReference(FlightBooking $booking, string $flow): void
+    {
+        // A paid reference is replaced when the next TravelFlex payment starts;
+        // that one is finished with, not left open in a tab.
+        if (blank($booking->payment_reference) || $booking->payment_gateway !== 'seerbit'
+            || ! in_array($booking->payment_status, ['pending', 'failed'], true) || $booking->payment_flow !== $flow) {
+            return;
+        }
+
+        ActivityLog::query()->create([
+            'action' => 'flight_payment_reference_replaced',
+            'description' => $booking->payment_reference,
+            'subject_type' => $booking->getMorphClass(),
+            'subject_id' => $booking->getKey(),
+            'properties' => ['amount' => (float) $booking->payment_amount],
+        ]);
+    }
+
+    /**
+     * If this reference was replaced and the customer has paid on it anyway,
+     * support is told and the booking stops taking payments. Nothing is booked
+     * automatically: the amount paid isn't the one agreed. The callback and
+     * the webhook both come here, so it acts once.
+     *
+     * Returns what to tell the customer, or null when it isn't a late payment.
+     */
+    private function _latePayment(string $reference, SeerbitPaymentService $seerbit): ?string
+    {
+        $booking = ActivityLog::query()
+            ->where('action', 'flight_payment_reference_replaced')
+            ->where('description', $reference)
+            ->latest('id')
+            ->first()
+            ?->subject;
+
+        if (! $booking instanceof FlightBooking) {
+            return null;
+        }
+
+        try {
+            $verification = $seerbit->verifyPayment($reference);
+        } catch (\Throwable $exception) {
+            report($exception);
+            $verification = ['ok' => false, 'query_succeeded' => false];
+        }
+
+        if (! ($verification['ok'] ?? false)) {
+            if ($verification['query_succeeded'] ?? true) {
+                return null;
+            }
+
+            // SeerBit may not tell us again, so a person has to look.
+            if (Cache::add('flight-late-payment-unchecked:'.$reference, true, now()->addDay())) {
+                $this->_sendTicketingFailureAlert($booking, 'The customer may have paid on an old payment page, after the price had changed (SeerBit reference '.$reference.'). SeerBit could not be reached to check. Look the reference up there, then rebook or refund if it was paid.');
+            }
+
+            return 'We could not check your payment for '.$booking->booking_ref.' yet. Our team has been alerted and will contact you if you were charged. Please do not pay again.';
+        }
+
+        $message = 'We received your payment for '.$booking->booking_ref.', but the price had changed since you opened that payment page. Our team has been alerted and will contact you shortly. Please do not pay again.';
+        $lock = Cache::lock('flight-late-payment:'.$reference, 60);
+
+        if (! $lock->get()) {
+            return $message;
+        }
+
+        try {
+            if (ActivityLog::query()->where('action', 'flight_late_payment')->where('description', $reference)->exists()) {
+                return $message;
+            }
+
+            $booking->refresh();
+            $unpaid = in_array($booking->payment_status, ['pending', 'failed'], true);
+
+            ActivityLog::query()->create([
+                'action' => 'flight_late_payment',
+                'description' => $reference,
+                'subject_type' => $booking->getMorphClass(),
+                'subject_id' => $booking->getKey(),
+                'properties' => ['booking_was_unpaid' => $unpaid],
+            ]);
+
+            if ($unpaid) {
+                $booking->update(['payment_status' => 'paid', 'booking_status' => 'failed']);
+            }
+
+            $this->_sendTicketingFailureAlert($booking->fresh(), $unpaid
+                ? 'Paid on an old payment page, after the price had changed (SeerBit reference '.$reference.'). Nothing was reserved. Check the amount received, then rebook or refund.'
+                : 'A second card payment arrived for this booking, on an old payment page (SeerBit reference '.$reference.'). Refund it.');
+
+            return $message;
+        } finally {
+            $lock->release();
+        }
     }
 
     // =========================================================================
@@ -1200,6 +1352,9 @@ class FlightBookingController extends Controller
         }
 
         $booking = FlightBooking::where('payment_reference', $reference)->first();
+        if (! $booking && ($late = $this->_latePayment((string) $reference, $seerbit))) {
+            return redirect()->route('air.flight-s')->withErrors(['error' => $late]);
+        }
         if (! $booking) {
             return redirect()->route('air.flight-s')->withErrors(['error' => 'Payment record not found.']);
         }
@@ -1400,6 +1555,8 @@ class FlightBookingController extends Controller
             } else {
                 $status = 'processing';
             }
+        } elseif ($reference) {
+            $this->_latePayment((string) $reference, $seerbit);
         }
 
         return response()->json([
@@ -1727,6 +1884,15 @@ class FlightBookingController extends Controller
                 return $this->_redirectAfterWalletAlreadyUsed($sessionBooking);
             }
 
+            // Paid, but the booking needs a person: never charge them twice.
+            if ($flow === 'skylink_reserve_full' && $sessionBooking?->payment_status === 'paid') {
+                return filled($sessionBooking->unique_id)
+                    ? redirect()->route('flights.confirmation')
+                    : redirect()->route('flights.payment.gateway')->withErrors([
+                        'error' => 'We already have your payment for '.$sessionBooking->booking_ref.'. Our team is completing it with the airline and will contact you, so please do not pay again.',
+                    ]);
+            }
+
             // The last check before money moves, for the flows that start a
             // purchase. Never for a fees payment or a held ticket: by then a
             // deposit has been paid or a hold exists, and those always go on.
@@ -1760,6 +1926,10 @@ class FlightBookingController extends Controller
                     return $this->_stopBeforePayment($booking, $refreshed);
                 }
 
+                if ($lower = $this->_passOnLowerFare($booking->fresh(), $refreshed['flight'])) {
+                    return $lower;
+                }
+
                 $booking = $booking->fresh();
             }
 
@@ -1786,6 +1956,10 @@ class FlightBookingController extends Controller
             $reference = $samePendingPayment
                 ? (string) $booking->payment_reference
                 : $this->_generatePaymentReference();
+
+            if (! $samePendingPayment) {
+                $this->_rememberReplacedReference($booking, $flow);
+            }
 
             $booking->update([
                 'payment_reference' => $reference,

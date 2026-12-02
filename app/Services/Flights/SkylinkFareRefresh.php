@@ -22,7 +22,8 @@ use Throwable;
  * search, nothing the customer notices. Only when that token has expired is
  * the flight found again with a fresh search (FlightPlatformHold::reconfirm).
  * Either way the customer's price stays what they were shown; a fare that is
- * now dearer beyond the conversion tolerance is refused.
+ * now dearer beyond the conversion tolerance is refused, and the checkout
+ * passes on one that is cheaper.
  */
 class SkylinkFareRefresh
 {
@@ -38,7 +39,9 @@ class SkylinkFareRefresh
     ) {}
 
     /**
-     * ok: the booking now holds a freshly priced token. Otherwise reason is
+     * ok: the booking now holds a freshly priced token, and flight is the fare
+     * as just priced. The customer's price has not moved, even if the fare is
+     * lower: passing that on is for before payment only. Otherwise reason is
      * unavailable, fare_differs, price_increased or unconfirmed, with the
      * customer message for before payment and a detail line for support.
      *
@@ -77,7 +80,7 @@ class SkylinkFareRefresh
 
             $this->adopt($booking, $fresh, $acceptedPrice, $chosen !== null);
 
-            return ['ok' => true, 'researched' => false];
+            return ['ok' => true, 'researched' => false, 'flight' => $fresh];
         }
 
         // The token itself has expired: find the same flight again. This is
@@ -95,7 +98,7 @@ class SkylinkFareRefresh
 
         $this->adopt($booking, $reconfirmed['flight'], $acceptedPrice, $chosen !== null);
 
-        return ['ok' => true, 'researched' => true];
+        return ['ok' => true, 'researched' => true, 'flight' => $reconfirmed['flight']];
     }
 
     private function adopt(FlightBooking $booking, array $fresh, ?float $acceptedPrice, bool $otherFare): void

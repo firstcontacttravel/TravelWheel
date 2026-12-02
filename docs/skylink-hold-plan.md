@@ -1,6 +1,6 @@
 # SkyLink Hold and Pay Later: Implementation Plan
 
-Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1-3 are on `main`. Phases 4-6 have not been started.**
+Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1-3 are on `main`. Phase 4 is built and tested locally, not committed. Phases 5 and 6 have not been started.**
 
 ## What we are building
 
@@ -145,6 +145,10 @@ The staff question matters because the admin books SkyLink flights **only** thro
 
 ## Phase 4: Pass on price drops
 
+**Built 2026-12-02.** Checked in a browser on desktop and at 390px with a stand-in for SkyLink. The gateway and receipt amounts are covered by automated tests with SeerBit faked, so the SeerBit test payment below moves to Phase 6.
+
+**Built alongside it: payments on an old payment page.** A new amount needs a new payment reference, and a booking only remembered its latest. A customer who then paid in a tab opened earlier was told "Payment record not found", and nobody at TravelWheel knew. Replaced references are now kept. A payment on one alerts support, stops the booking taking another payment, and reserves nothing. This already applied to price rises and other fares, and covers every flight paid by SeerBit.
+
 **Goal:** a customer whose fare fell pays the lower price.
 
 **Build:**
@@ -209,6 +213,7 @@ SkyLink keeps searching after we stop waiting, then remembers the answer, so ask
 | 5 | Company hold paid by wallet | Right amount debited |
 | 6 | Staff hold from the admin | Customer gets the link and can pay |
 | 7 | Flight leaving within 48 hours | No hold offered |
+| 8 | Pay after the fare has dropped, with a SeerBit test payment | The lower amount on the payment page, at SeerBit and on the receipt |
 
 **Launch:**
 - Run the migration if it hasn't run, and confirm the scheduler on production.
