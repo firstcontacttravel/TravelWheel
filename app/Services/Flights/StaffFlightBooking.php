@@ -23,6 +23,7 @@ use Throwable;
  * - On our side ("hold and pay later", an API that can't hold, SkyLink): the
  *   booking is saved for a day with nothing at the airline. The customer
  *   pays by card from the link; the fare is then priced again and booked.
+ *   For a flight leaving soon the link is short-lived (payLaterUntil()).
  *
  * A WebFare can be neither: the airline issues it only as it is paid.
  */
@@ -33,6 +34,10 @@ class StaffFlightBooking
     public const PAY_LATER = 'pay_later';
 
     public const WEBFARE_REASON = "A WebFare is issued only when it's paid by card, so it can't be held or saved for the customer. They can book it themselves on the website.";
+
+    public const TOO_SOON_REASON = "This flight leaves too soon to send the customer a payment link. They can book it themselves on the website, where it's paid for straight away.";
+
+    public const UNAVAILABLE_REASON = "This fare can't be saved for a customer at the moment. They can book it themselves on the website.";
 
     public function __construct(
         private readonly FlightSupplierRegistry $suppliers,
@@ -64,7 +69,26 @@ class StaffFlightBooking
             return self::AIRLINE_HOLD;
         }
 
-        return $this->platformHold->offersPayLater($flight) ? self::PAY_LATER : null;
+        return $this->platformHold->offersPayLater($flight, byStaff: true) ? self::PAY_LATER : null;
+    }
+
+    /** Why holdKind() is null, for staff to tell the customer. */
+    public function whyNotHeld(array $flight): string
+    {
+        return match (true) {
+            strtolower((string) ($flight['fareType'] ?? 'public')) === 'webfare' => self::WEBFARE_REASON,
+            $this->platformHold->tooSoonToPayLater($flight, byStaff: true) => self::TOO_SOON_REASON,
+            default => self::UNAVAILABLE_REASON,
+        };
+    }
+
+    /** How long the customer would have to pay for a fare saved now, in words. */
+    public function payLaterFor(array $flight): string
+    {
+        $until = $this->platformHold->payLaterUntil($flight, byStaff: true);
+        $hours = $until ? max(1, (int) round(now()->diffInMinutes($until) / 60)) : 0;
+
+        return $hours.' '.($hours === 1 ? 'hour' : 'hours');
     }
 
     public function isPayLater(FlightBooking $booking): bool
@@ -83,7 +107,7 @@ class StaffFlightBooking
         $kind = $this->holdKind($flight);
 
         if ($kind === null) {
-            throw ValidationException::withMessages(['fare' => self::WEBFARE_REASON]);
+            throw ValidationException::withMessages(['fare' => $this->whyNotHeld($flight)]);
         }
 
         $context = [
@@ -100,7 +124,7 @@ class StaffFlightBooking
                 'payment_status' => 'pending',
                 'payment_method' => 'gateway',
                 'hold_type' => FlightPlatformHold::PAY_LATER,
-                'tkt_time_limit' => $this->platformHold->payLaterUntil()->toIso8601String(),
+                'tkt_time_limit' => $this->platformHold->payLaterUntil($flight, byStaff: true)->toIso8601String(),
             ]);
         }
 

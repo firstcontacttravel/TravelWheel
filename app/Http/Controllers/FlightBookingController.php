@@ -190,6 +190,14 @@ class FlightBookingController extends Controller
     private function _placePayLaterHold(array $mappedFlight, array $validated, ?FlightBooking $existing)
     {
         $hold = app(FlightPlatformHold::class);
+
+        // Already held: choosing hold again doesn't start the time over, and
+        // once it has run out the customer searches again for a current fare.
+        if ($existing && $hold->isPayLater($existing) && $existing->payment_status === 'pending') {
+            return $this->_refuseIfPayLaterExpired($existing) ?? $this->_keepPayLaterHold($existing, $validated);
+        }
+
+        $until = $hold->payLaterUntil($mappedFlight);
         $holdFields = [
             'booking_status' => 'on_hold',
             'payment_status' => 'pending',
@@ -210,7 +218,7 @@ class FlightBookingController extends Controller
 
         if ($reusable) {
             $existing->update($holdFields + [
-                'tkt_time_limit' => $hold->payLaterUntil(),
+                'tkt_time_limit' => $until,
                 'passengers_snapshot' => $validated['passengers'],
                 'contact_email' => $validated['contact']['email'] ?? $existing->contact_email,
                 'contact_phone' => $validated['contact']['phone'] ?? $existing->contact_phone,
@@ -223,7 +231,7 @@ class FlightBookingController extends Controller
             $dbBooking = $this->_persistBooking($mappedFlight, $validated, [], $holdFields + [
                 'unique_id' => '',
                 'payment_method' => 'gateway',
-                'tkt_time_limit' => $hold->payLaterUntil()->toIso8601String(),
+                'tkt_time_limit' => $until->toIso8601String(),
             ]);
         }
 
@@ -240,6 +248,40 @@ class FlightBookingController extends Controller
             'Booking %s is saved until %s (Lagos time). We have emailed you a link to pay. Your seat and price are not guaranteed until you pay.',
             $dbBooking->booking_ref,
             $dbBooking->tkt_time_limit->timezone('Africa/Lagos')->format('H:i, D d M'),
+        ));
+    }
+
+    /**
+     * Saves what the customer changed on a booking they already hold. The
+     * deadline and fare stay as they were. The link is sent again only to a
+     * new address, which would otherwise never get it.
+     */
+    private function _keepPayLaterHold(FlightBooking $booking, array $validated): \Illuminate\Http\RedirectResponse
+    {
+        $contact = $validated['contact'] ?? [];
+        $oldEmail = strtolower(trim((string) $booking->contact_email));
+
+        $booking->update([
+            'passengers_snapshot' => $validated['passengers'],
+            'contact_email' => $contact['email'] ?? $booking->contact_email,
+            'contact_phone' => $contact['phone'] ?? $booking->contact_phone,
+            'contact_area_code' => $contact['area_code'] ?? $booking->contact_area_code,
+            'contact_country_code' => $contact['country_code'] ?? $booking->contact_country_code,
+        ]);
+
+        $newEmail = strtolower(trim((string) $booking->contact_email));
+
+        if ($newEmail !== $oldEmail) {
+            $this->_sendPendingEmail($booking->fresh(), 'pay_later', $newEmail);
+        }
+
+        session(['flightBookingDbId' => $booking->id, 'bookingRef' => $booking->booking_ref, 'bookingFlight' => $booking->flight_snapshot]);
+
+        return redirect()->route('flights.payment.gateway')->with('status', sprintf(
+            'Booking %s is already saved until %s (Lagos time), and that time can\'t be extended. Your details are up to date.%s Your seat and price are not guaranteed until you pay.',
+            $booking->booking_ref,
+            $booking->tkt_time_limit->timezone('Africa/Lagos')->format('H:i, D d M'),
+            $newEmail !== $oldEmail ? ' We have emailed the payment link to '.$newEmail.'.' : '',
         ));
     }
 
@@ -836,9 +878,17 @@ class FlightBookingController extends Controller
         // ── Hold and pay later, on our side: an API that can't hold seats
         // gets nothing until the customer pays. (TravelNext holds with the
         // airline in the Public/Private flow below, so the choice is moot.)
-        if ($request->boolean('pay_later') && $checkoutIntent !== 'travelflex'
-            && app(FlightPlatformHold::class)->offersPayLater($mappedFlight)) {
-            return $this->_placePayLaterHold($mappedFlight, $validated, $dbBooking);
+        if ($request->boolean('pay_later') && $checkoutIntent !== 'travelflex') {
+            $platformHold = app(FlightPlatformHold::class);
+
+            if ($platformHold->isPayLater($dbBooking) || $platformHold->offersPayLater($mappedFlight)) {
+                return $this->_placePayLaterHold($mappedFlight, $validated, $dbBooking);
+            }
+
+            // The limit passed while the form was open.
+            if ($platformHold->tooSoonToPayLater($mappedFlight)) {
+                return redirect()->route('flights.payment.gateway')->withErrors(['error' => FlightPlatformHold::TOO_SOON]);
+            }
         }
 
         // ── SkyLink: always gateway-only, pay first — /reserve creates an
@@ -3064,7 +3114,8 @@ class FlightBookingController extends Controller
         }
     }
 
-    private function _sendPendingEmail(FlightBooking $booking, string $method = 'bank_transfer'): void
+    /** One per booking and method; $newAddress sends it once more, to a corrected address. */
+    private function _sendPendingEmail(FlightBooking $booking, string $method = 'bank_transfer', ?string $newAddress = null): void
     {
         if ($booking->pending_email_sent && $method === 'hold') {
             return;
@@ -3081,7 +3132,7 @@ class FlightBookingController extends Controller
                 (string) $booking->contact_email,
                 $booking,
                 compact('method'),
-                "flight-pending:{$booking->id}:{$method}",
+                "flight-pending:{$booking->id}:{$method}".($newAddress ? ':'.sha1($newAddress) : ''),
             );
             if ($sent) {
                 $booking->update(['pending_email_sent' => true]);

@@ -84,6 +84,13 @@ return [
         // the airline, so the longer the wait the likelier the fare has gone.
         'pay_later_enabled' => (bool) env('FLIGHTS_PAY_LATER_ENABLED', true),
         'pay_later_hours' => (int) env('FLIGHTS_PAY_LATER_HOURS', 24),
+        // Not offered closer to departure than this: fares move fast and there
+        // is little time left to rebook if this one has gone.
+        'pay_later_min_hours_before_departure' => (int) env('FLIGHTS_PAY_LATER_MIN_HOURS_BEFORE_DEPARTURE', 48),
+        // Staff can only book these fares by sending a payment link, so inside
+        // that limit their link still works, but briefly and not at the last.
+        'staff_late_link_hours' => 2,
+        'staff_late_link_min_hours_before_departure' => 6,
         // One reminder this long before the hold lapses.
         'pay_later_reminder_hours' => 3,
     ],

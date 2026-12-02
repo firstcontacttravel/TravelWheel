@@ -15,7 +15,7 @@ use Throwable;
  * Holding a booking on our side, for an API that can't hold seats
  * (FlightSupplier::supportsHold() false — SkyLink today): a TravelFlex
  * booking while Fast Credit reviews it, or an ordinary "hold and pay later"
- * booking (hold_type PAY_LATER) for a day.
+ * booking (hold_type PAY_LATER), see payLaterUntil().
  *
  * The booking waits here while Fast Credit reviews it; nothing exists at the
  * supplier and no seat is reserved. When the approved customer comes to pay,
@@ -30,6 +30,8 @@ class FlightPlatformHold
     public const PAY_LATER = 'pay_later';
 
     public const PAY_LATER_EXPIRED = 'This booking was held until its payment deadline, which has passed. Nothing was charged. Please search again for a current fare.';
+
+    public const TOO_SOON = 'This flight leaves too soon to hold, so nothing was saved or charged. You can still book it by paying now.';
 
     public const UNAVAILABLE = 'This flight is no longer available at the approved fare, so no payment was taken. Please contact TravelWheel to choose another flight.';
 
@@ -58,18 +60,73 @@ class FlightPlatformHold
     }
 
     /**
-     * "Hold and pay later" is offered at an ordinary checkout for this flight.
-     * Only for an API that can't hold seats: one that can (TravelNext) holds
-     * with the airline already.
+     * "Hold and pay later" is offered for this flight. Only for an API that
+     * can't hold seats: one that can (TravelNext) holds with the airline
+     * already. And only with enough time left before departure; $byStaff
+     * allows less, see payLaterUntil().
      */
-    public function offersPayLater(array $flight): bool
+    public function offersPayLater(array $flight, bool $byStaff = false): bool
+    {
+        return $this->allowsPayLater($flight) && $this->payLaterUntil($flight, $byStaff) !== null;
+    }
+
+    /** It would be offered, but the flight leaves too soon. */
+    public function tooSoonToPayLater(array $flight, bool $byStaff = false): bool
+    {
+        return $this->allowsPayLater($flight)
+            && $this->departure($flight) !== null
+            && $this->payLaterUntil($flight, $byStaff) === null;
+    }
+
+    /**
+     * When a hold placed now on this flight runs out, or null if it can't be
+     * held: it leaves too soon, or its departure can't be read. Staff have no
+     * other way to book these fares, so close to departure they can still
+     * send a payment link, with a short life.
+     */
+    public function payLaterUntil(array $flight, bool $byStaff = false): ?CarbonInterface
+    {
+        $departure = $this->departure($flight);
+
+        if ($departure === null) {
+            return null;
+        }
+
+        $setting = fn (string $key, int $default): int => max(1, (int) config("flights.platform_hold.{$key}", $default));
+
+        $hours = match (true) {
+            now()->addHours($setting('pay_later_min_hours_before_departure', 48))->lte($departure) => $setting('pay_later_hours', 24),
+            $byStaff && now()->addHours($setting('staff_late_link_min_hours_before_departure', 6))->lte($departure) => $setting('staff_late_link_hours', 2),
+            default => null,
+        };
+
+        // A longer hold set in config still never outlasts the flight.
+        return $hours === null ? null : now()->addHours($hours)->min($departure);
+    }
+
+    private function allowsPayLater(array $flight): bool
     {
         return (bool) config('flights.platform_hold.pay_later_enabled', true) && $this->applies($flight);
     }
 
-    public function payLaterUntil(): CarbonInterface
+    /**
+     * When the first flight leaves. Suppliers give the airport's local time
+     * with no usable zone (SkyLink's is marked UTC but isn't), so it is read
+     * as Lagos time: close enough for limits measured in hours.
+     */
+    private function departure(array $flight): ?CarbonInterface
     {
-        return now()->addHours(max(1, (int) config('flights.platform_hold.pay_later_hours', 24)));
+        $value = (string) (FlightMatch::segments($flight)[0]['departDT'] ?? $flight['departDT'] ?? '');
+
+        if ($value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse(substr($value, 0, 16), 'Africa/Lagos');
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     public function isPayLater(?FlightBooking $booking): bool

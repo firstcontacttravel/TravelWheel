@@ -209,7 +209,7 @@ class BookFlight extends Page
         }
 
         if (! $staffFlight->holdKind($searched)) {
-            $this->fareError = StaffFlightBooking::WEBFARE_REASON;
+            $this->fareError = $staffFlight->whyNotHeld($searched);
 
             return;
         }
@@ -229,7 +229,7 @@ class BookFlight extends Page
 
         $flight = FlightMarkup::apply($selected['data']['flight'], null);
         if (! $staffFlight->holdKind($flight)) {
-            $this->fareError = StaffFlightBooking::WEBFARE_REASON;
+            $this->fareError = $staffFlight->whyNotHeld($flight);
 
             return;
         }
@@ -314,7 +314,18 @@ class BookFlight extends Page
             $store = app(FlightSearchStore::class);
             foreach (array_keys($staffFlight->searchableSuppliers()) as $key) {
                 $flights = $flights->concat(collect($store->result($this->searchId, $key)['flights'] ?? [])
-                    ->map(fn (array $flight): array => $flight + ['holdKind' => $staffFlight->holdKind($flight)]));
+                    ->map(function (array $flight) use ($staffFlight): array {
+                        $kind = $staffFlight->holdKind($flight);
+
+                        return $flight + [
+                            'holdKind' => $kind,
+                            'holdNote' => match ($kind) {
+                                StaffFlightBooking::AIRLINE_HOLD => 'Seat held with the airline until its deadline',
+                                StaffFlightBooking::PAY_LATER => 'Saved for '.$staffFlight->payLaterFor($flight).'; customer pays by card',
+                                default => $staffFlight->whyNotHeld($flight),
+                            },
+                        ];
+                    }));
             }
         }
         $fare = $this->fare()['flight'] ?? null;
@@ -326,8 +337,7 @@ class BookFlight extends Page
             'flights' => $flights->sortBy('price')->take(40)->values(),
             'fare' => $fare,
             'fareKind' => $fare ? $staffFlight->holdKind($fare) : null,
-            'payLaterHours' => max(1, (int) config('flights.platform_hold.pay_later_hours', 24)),
-            'webfareReason' => StaffFlightBooking::WEBFARE_REASON,
+            'payLaterFor' => $fare ? $staffFlight->payLaterFor($fare) : null,
         ];
     }
 

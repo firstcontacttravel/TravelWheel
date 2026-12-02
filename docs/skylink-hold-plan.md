@@ -1,6 +1,6 @@
 # SkyLink Hold and Pay Later: Implementation Plan
 
-Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1 and 2 are on `main`. Phases 3-6 have not been started.**
+Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1-3 are on `main`. Phases 4-6 have not been started.**
 
 ## What we are building
 
@@ -23,7 +23,7 @@ SkyLink has no hold endpoint and forbids reserving before payment. So the hold i
 | 1 | An expired token is replaced by the **cheapest** fare on the same flight and cabin, ignoring bags and refund rules. On 2 December, 6-9% of SkyLink offers had a cheaper version with different ones | `FlightPlatformHold::reconfirm()`, `FlightMatch::key()` | 1 |
 | 2 | The deadline is always 24 hours away, even for a flight leaving in 10 | `FlightPlatformHold::payLaterUntil()` | 3 |
 | 3 | If the fare falls, the customer still pays the old price | `SkylinkFareRefresh::adopt()` | 4 |
-| 4 | Choosing hold again restarts the 24 hours and sends another email | `FlightBookingController::_placePayLaterHold()` | 3 |
+| 4 | Choosing hold again restarts the 24 hours, and a corrected email address never gets the link | `FlightBookingController::_placePayLaterHold()` | 3 |
 | 5 | If finding the fare again takes over 20 seconds, the customer is told it couldn't be confirmed. The results page retries slow searches, but this doesn't | `FlightPlatformHold::reconfirm()` | 5 |
 
 Problems 1 and 5 also affect ordinary SkyLink checkouts and TravelFlex bookings, because they share the same code.
@@ -120,6 +120,8 @@ The staff question matters because the admin books SkyLink flights **only** thro
 
 ## Phase 3: Hold rules
 
+**Built 2026-12-02.** The website was checked in Chrome on both sides of the 48-hour limit, with a stand-in for SkyLink. The admin page is covered by automated tests only.
+
 **Goal:** holds are offered only when they make sense, and last once.
 
 **Build:**
@@ -127,7 +129,7 @@ The staff question matters because the admin books SkyLink flights **only** thro
     - Departure times are local to the airport and have no reliable time zone. They are read as Lagos time, which is close enough for a 48-hour rule.
     - If the departure time can't be read, no hold is offered.
 - **Button hidden, reason given:** inside 48 hours the checkout says "This flight leaves too soon to hold". If the limit passes while the form is open, the customer lands on the payment page with the same message.
-- **One hold:** choosing hold again keeps the original deadline, sends no second email and says when it closes. Changed traveller details are still saved.
+- **One hold:** choosing hold again keeps the original deadline and says when it closes. Changed traveller details are still saved, and the link is sent again only if the email address changed. A hold that has run out can't be renewed: the customer searches again.
 - **Staff bookings:** the admin follows the staff rule above, and gives the real reason when a fare can't be saved. It currently blames a WebFare every time.
 
 **Tests:**

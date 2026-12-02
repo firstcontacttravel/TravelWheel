@@ -908,7 +908,14 @@
     // "Hold and pay later" for an API that can't hold seats (SkyLink): the
     // booking is saved on our side only, so the note says plainly that the
     // seat and price aren't guaranteed. TravelNext holds with the airline.
-    $offersPayLater = ! $isTravelFlexCheckout && app(\App\Services\Flights\FlightPlatformHold::class)->offersPayLater($mappedFlight ?? []);
+    $platformHold = app(\App\Services\Flights\FlightPlatformHold::class);
+    $currentBooking = session('flightBookingDbId') ? \App\Models\FlightBooking::find(session('flightBookingDbId')) : null;
+    // Back from the pay page with a booking already held: its time doesn't restart.
+    $heldUntil = $platformHold->isPayLater($currentBooking) && $currentBooking->payment_status === 'pending' && ! $platformHold->payLaterExpired($currentBooking)
+        ? $currentBooking->tkt_time_limit->timezone('Africa/Lagos')->format('H:i, D d M')
+        : null;
+    $offersPayLater = ! $isTravelFlexCheckout && ($heldUntil || $platformHold->offersPayLater($mappedFlight ?? []));
+    $tooSoonToHold = ! $isTravelFlexCheckout && ! $heldUntil && $platformHold->tooSoonToPayLater($mappedFlight ?? []);
     $payLaterHours = max(1, (int) config('flights.platform_hold.pay_later_hours', 24));
 @endphp
 
@@ -1948,12 +1955,12 @@
                                  itself rather than in a paragraph floating below. --}}
                             @if($offersPayLater)
                                 <button type="button" class="bk-btn-hold" @click="holdForm()"
-                                    title="Saves your booking for {{ $payLaterHours }} hours and emails you a link to pay. Your seat and price are not guaranteed until you pay.">
+                                    title="{{ $heldUntil ? 'Saves your changes. Your booking stays saved until '.$heldUntil.'.' : 'Saves your booking for '.$payLaterHours.' hours and emails you a link to pay.' }} Your seat and price are not guaranteed until you pay.">
                                     <span class="bk-btn-hold-lbl">
                                         <span class="bk-mini-icon bk-icon-clock" aria-hidden="true"></span>
-                                        Hold and pay later
+                                        {{ $heldUntil ? 'Keep holding' : 'Hold and pay later' }}
                                     </span>
-                                    <span class="bk-btn-hold-sub">Free for {{ $payLaterHours }} hours</span>
+                                    <span class="bk-btn-hold-sub">{{ $heldUntil ? 'Until '.$heldUntil : 'Free for '.$payLaterHours.' hours' }}</span>
                                 </button>
                             @endif
                             <button class="bk-btn-pay" @click="submitForm()">
@@ -1974,7 +1981,9 @@
                         @if($isTravelFlexCheckout)
                             You will start your TravelFlex application on the next step.
                         @elseif($offersPayLater)
-                            Nothing is charged yet. If you hold, we email you a link to pay; your seat and price are not guaranteed until you pay.
+                            Nothing is charged yet. {{ $heldUntil ? 'Your booking is already saved' : 'If you hold, we email you a link to pay' }}; your seat and price are not guaranteed until you pay.
+                        @elseif($tooSoonToHold)
+                            This flight leaves too soon to hold. Nothing is charged until you complete payment on the next step.
                         @else
                             Nothing is charged until you complete payment on the next step.
                         @endif

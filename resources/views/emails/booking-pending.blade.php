@@ -23,7 +23,7 @@
         try {
             $deadline = \Carbon\Carbon::parse($booking->tkt_time_limit);
             $tktFmt = $deadline->timezone('Africa/Lagos')->format('D, d M Y \a\t H:i');
-            $tktHours = max(0, (int) now()->diffInHours($deadline, false));
+            $tktHours = max(0, (int) round(now()->diffInHours($deadline, false)));
         } catch (\Throwable) {
             $tktFmt = null;
         }

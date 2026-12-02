@@ -36,6 +36,9 @@ class StaffFlightBookingTest extends TestCase
 
     private bool $skylinkDown = false;
 
+    /** Hours from now that SkyLink's flight leaves. */
+    private int $skylinkLeavesIn = 24 * 40;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -80,10 +83,10 @@ class StaffFlightBookingTest extends TestCase
             $mock->shouldReceive('supportsHold')->andReturn(false);
             $mock->shouldReceive('label')->andReturn('SkyLink');
             $mock->shouldReceive('search')->andReturnUsing(fn () => $this->skylinkDown ? ['error' => true, 'message' => 'SkyLink flight search is temporarily unavailable.', 'data' => []] : ['error' => false, 'message' => null, 'data' => [
-                'flights' => [$this->flight('sky_1', ['source' => 'skylink', 'price' => 580.0])], 'meta' => [],
+                'flights' => [$this->skylinkFlight(580.0)], 'meta' => [],
             ]]);
             $mock->shouldReceive('select')->andReturnUsing(fn (string $code) => ['error' => false, 'message' => null, 'data' => [
-                'flight' => $this->flight($code, ['source' => 'skylink', 'price' => 590.0]), 'extraServices' => [], 'fareRules' => [],
+                'flight' => $this->skylinkFlight(590.0), 'extraServices' => [], 'fareRules' => [],
             ]]);
         });
     }
@@ -101,6 +104,14 @@ class StaffFlightBookingTest extends TestCase
                 'arriveDT' => now()->addDays(40)->setTime(16, 0)->toIso8601String(), 'flightNo' => 'AT554', 'airline' => 'Royal Air Maroc', 'cabin' => 'Economy',
             ]],
         ], $overrides);
+    }
+
+    private function skylinkFlight(float $price): array
+    {
+        $flight = $this->flight('sky_1', ['source' => 'skylink', 'price' => $price]);
+        $flight['segments'][0]['departDT'] = now()->addHours($this->skylinkLeavesIn)->addMinutes(5)->timezone('Africa/Lagos')->format('Y-m-d\TH:i:s').'+00:00';
+
+        return $flight;
     }
 
     private function staff(string $department = 'operations'): User
@@ -175,6 +186,44 @@ class StaffFlightBookingTest extends TestCase
         $this->searched()->call('choose', 'travelnext', 'fare_web')
             ->assertSet('fareKey', null)
             ->assertSet('fareError', \App\Services\Flights\StaffFlightBooking::WEBFARE_REASON);
+    }
+
+    public function test_a_skylink_flight_leaving_within_48_hours_gets_a_2_hour_link(): void
+    {
+        $this->actingAs($this->staff());
+        $this->skylinkLeavesIn = 30;
+
+        $this->filledIn($this->searched()->assertSee('Saved for 2 hours')->call('choose', 'skylink', 'sky_1'))
+            ->assertSee('saved with us for 2 hours')
+            ->call('create')
+            ->assertRedirect(NewBooking::getUrl());
+
+        $this->assertEqualsWithDelta(now()->addHours(2)->timestamp, FlightBooking::query()->sole()->tkt_time_limit->timestamp, 120);
+        Mail::assertSent(StaffBookingPaymentLinkMail::class, 1);
+    }
+
+    public function test_a_skylink_flight_leaving_within_6_hours_is_refused_with_the_real_reason(): void
+    {
+        $this->actingAs($this->staff());
+        $this->skylinkLeavesIn = 5;
+
+        $this->searched()
+            ->assertSee(\App\Services\Flights\StaffFlightBooking::TOO_SOON_REASON)
+            ->call('choose', 'skylink', 'sky_1')
+            ->assertSet('fareKey', null)
+            ->assertSet('fareError', \App\Services\Flights\StaffFlightBooking::TOO_SOON_REASON);
+    }
+
+    public function test_a_flight_that_gets_too_close_while_the_form_is_open_is_not_saved(): void
+    {
+        $this->actingAs($this->staff());
+        $this->skylinkLeavesIn = 6;
+        $page = $this->filledIn($this->searched()->call('choose', 'skylink', 'sky_1'));
+
+        $this->travel(10)->minutes();
+        $page->call('create')->assertSet('fareError', \App\Services\Flights\StaffFlightBooking::TOO_SOON_REASON);
+
+        $this->assertSame(0, FlightBooking::query()->count());
     }
 
     public function test_a_skylink_fare_is_saved_to_pay_later_and_the_customer_always_gets_the_card_link(): void

@@ -64,12 +64,168 @@ class PayLaterHoldTest extends TestCase
     public function test_it_is_not_offered_where_the_api_holds_with_the_airline(): void
     {
         $hold = app(FlightPlatformHold::class);
+        $flight = $this->leavingIn(24 * 40);
 
-        $this->assertTrue($hold->offersPayLater(['source' => 'skylink']));
-        $this->assertFalse($hold->offersPayLater(['source' => 'travelnext']));
+        $this->assertTrue($hold->offersPayLater($flight));
+        $this->assertFalse($hold->offersPayLater(['source' => 'travelnext'] + $flight));
 
         config(['flights.platform_hold.pay_later_enabled' => false]);
-        $this->assertFalse($hold->offersPayLater(['source' => 'skylink']));
+        $this->assertFalse($hold->offersPayLater($flight));
+        $this->assertFalse($hold->tooSoonToPayLater($flight));
+    }
+
+    // ── Too close to departure ───────────────────────────────────────────
+
+    public function test_a_hold_needs_48_hours_before_departure(): void
+    {
+        $hold = app(FlightPlatformHold::class);
+
+        $this->assertTrue($hold->offersPayLater($this->leavingIn(49)));
+        $this->assertFalse($hold->offersPayLater($this->leavingIn(47)));
+        $this->assertTrue($hold->tooSoonToPayLater($this->leavingIn(47)));
+        $this->assertEqualsWithDelta(now()->addHours(24)->timestamp, $hold->payLaterUntil($this->leavingIn(49))->timestamp, 60);
+
+        // Unreadable departures aren't held, and aren't called "too soon".
+        foreach ([['source' => 'skylink'], ['source' => 'skylink', 'segments' => [['departDT' => 'soon']]]] as $flight) {
+            $this->assertFalse($hold->offersPayLater($flight));
+            $this->assertFalse($hold->tooSoonToPayLater($flight));
+        }
+    }
+
+    public function test_the_first_flight_counts_not_the_connection_or_the_return(): void
+    {
+        $flight = $this->leavingIn(47);
+        $later = $this->leavingIn(24 * 10);
+        $flight['segments'][] = $later['segments'][0];
+        $flight['returnSegments'] = $later['segments'];
+
+        $this->assertFalse(app(FlightPlatformHold::class)->offersPayLater($flight));
+        $this->assertFalse(app(FlightPlatformHold::class)->offersPayLater(['source' => 'skylink', 'segments' => [], 'multiLegs' => [$flight, $later]]));
+    }
+
+    public function test_staff_can_still_send_a_short_link_until_6_hours_before(): void
+    {
+        $hold = app(FlightPlatformHold::class);
+
+        $this->assertEqualsWithDelta(now()->addHours(24)->timestamp, $hold->payLaterUntil($this->leavingIn(49), byStaff: true)->timestamp, 60);
+        $this->assertEqualsWithDelta(now()->addHours(2)->timestamp, $hold->payLaterUntil($this->leavingIn(47), byStaff: true)->timestamp, 60);
+        $this->assertEqualsWithDelta(now()->addHours(2)->timestamp, $hold->payLaterUntil($this->leavingIn(7), byStaff: true)->timestamp, 60);
+        $this->assertNull($hold->payLaterUntil($this->leavingIn(5), byStaff: true));
+        $this->assertTrue($hold->tooSoonToPayLater($this->leavingIn(5), byStaff: true));
+    }
+
+    public function test_a_hold_never_outlasts_the_flight_whatever_the_settings(): void
+    {
+        config(['flights.platform_hold.pay_later_min_hours_before_departure' => 5]);
+
+        $this->assertEqualsWithDelta(now()->addHours(10)->timestamp, app(FlightPlatformHold::class)->payLaterUntil($this->leavingIn(10))->timestamp, 180);
+    }
+
+    public function test_the_booking_page_says_why_a_soon_flight_cannot_be_held(): void
+    {
+        $this->atCheckout();
+        session(['bookingFlight' => $this->leavingIn(47)]);
+
+        Livewire::test(FlightBookingPage::class)->set('step', 3)
+            ->assertDontSee('Hold and pay later')
+            ->assertSee('This flight leaves too soon to hold.');
+    }
+
+    public function test_a_hold_asked_for_too_late_saves_nothing_and_offers_payment(): void
+    {
+        $this->atCheckout();
+        session(['bookingFlight' => $this->leavingIn(47)]);
+
+        $this->post(route('flights.book'), $this->bookPayload(['pay_later' => '1']))
+            ->assertRedirect(route('flights.payment.gateway'))
+            ->assertSessionHasErrors(['error' => FlightPlatformHold::TOO_SOON]);
+
+        $this->assertSame(0, FlightBooking::count());
+        Mail::assertNothingSent();
+    }
+
+    // ── One hold, one deadline ───────────────────────────────────────────
+
+    public function test_holding_again_keeps_the_deadline_and_saves_the_changes(): void
+    {
+        $this->atCheckout();
+        $this->fakeSkylink();
+        $this->post(route('flights.book'), $this->bookPayload(['pay_later' => '1']));
+        $booking = FlightBooking::sole();
+        $deadline = $booking->tkt_time_limit->timestamp;
+
+        // A day on, after pressing Pay once: that gave the booking a new token.
+        $this->travel(20)->hours();
+        $booking->update(['fare_source_code' => 'btk_repriced', 'hold_reminder_sent_at' => now()]);
+        $payload = $this->bookPayload(['pay_later' => '1']);
+        $payload['passengers'][0]['first_name'] = 'Adaeze';
+
+        $this->post(route('flights.book'), $payload)
+            ->assertRedirect(route('flights.payment.gateway'))
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, "can't be extended"));
+
+        $booking = FlightBooking::sole();
+        $this->assertSame($deadline, $booking->tkt_time_limit->timestamp);
+        $this->assertSame('btk_repriced', $booking->fare_source_code);
+        $this->assertSame('Adaeze', $booking->passengers_snapshot[0]['first_name']);
+        $this->assertNotNull($booking->hold_reminder_sent_at);
+        Mail::assertSent(BookingPendingMail::class, 1);
+    }
+
+    public function test_a_corrected_address_gets_the_link_once(): void
+    {
+        $this->atCheckout();
+        $this->fakeSkylink();
+        $this->post(route('flights.book'), $this->bookPayload(['pay_later' => '1']));
+        $payload = $this->bookPayload(['pay_later' => '1']);
+        $payload['contact']['email'] = 'right@example.test';
+
+        $this->post(route('flights.book'), $payload)
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, 'emailed the payment link to right@example.test'));
+        $this->post(route('flights.book'), $payload)
+            ->assertSessionHas('status', fn (string $status): bool => ! str_contains($status, 'emailed the payment link'));
+
+        $this->assertSame('right@example.test', FlightBooking::sole()->contact_email);
+        Mail::assertSent(BookingPendingMail::class, 2);
+        Mail::assertSent(BookingPendingMail::class, fn (BookingPendingMail $mail): bool => $mail->hasTo('right@example.test'));
+    }
+
+    public function test_the_booking_page_shows_the_time_left_on_a_hold_not_a_new_one(): void
+    {
+        $this->atCheckout();
+        $booking = $this->heldBooking(['tkt_time_limit' => now()->addHours(5)]);
+        session(['flightBookingDbId' => $booking->id]);
+
+        Livewire::test(FlightBookingPage::class)->set('step', 3)
+            ->assertSee('Keep holding')
+            ->assertSee('Until '.$booking->tkt_time_limit->timezone('Africa/Lagos')->format('H:i, D d M'))
+            ->assertDontSee('Free for 24 hours');
+    }
+
+    public function test_a_hold_that_has_run_out_cannot_be_renewed(): void
+    {
+        $this->atCheckout();
+        $booking = $this->heldBooking(['tkt_time_limit' => now()->subMinute()]);
+        session(['flightBookingDbId' => $booking->id]);
+
+        $this->post(route('flights.book'), $this->bookPayload(['pay_later' => '1']))
+            ->assertRedirect(route('air.flight-s'))
+            ->assertSessionHasErrors(['error' => FlightPlatformHold::PAY_LATER_EXPIRED]);
+
+        $this->assertTrue(FlightBooking::sole()->tkt_time_limit->isPast());
+    }
+
+    public function test_choosing_to_hold_after_the_pay_page_still_starts_a_hold(): void
+    {
+        $this->atCheckout();
+        $booking = $this->heldBooking(['booking_status' => 'pending_payment', 'hold_type' => null, 'tkt_time_limit' => null]);
+        session(['flightBookingDbId' => $booking->id]);
+
+        $this->post(route('flights.book'), $this->bookPayload(['pay_later' => '1']))->assertRedirect(route('flights.payment.gateway'));
+
+        $held = FlightBooking::sole();
+        $this->assertSame(FlightPlatformHold::PAY_LATER, $held->hold_type);
+        $this->assertEqualsWithDelta(now()->addHours(24)->timestamp, $held->tkt_time_limit->timestamp, 60);
     }
 
     public function test_holding_saves_the_booking_for_a_day_and_sends_nothing_to_skylink(): void
@@ -257,6 +413,15 @@ class PayLaterHoldTest extends TestCase
         $criteria = ['trip' => 'oneway', 'adults' => 1, 'childs' => 0, 'kids' => 0];
 
         return FlightMarkup::apply(app(SkylinkFlightService::class)->mapSearchResult($this->rawFlight('btk_original'), $criteria), null);
+    }
+
+    /** The fixture flight, leaving this many hours from now by the clock in Lagos. */
+    private function leavingIn(int $hours): array
+    {
+        $flight = $this->flight();
+        $flight['segments'][0]['departDT'] = now()->addHours($hours)->addMinutes(2)->timezone('Africa/Lagos')->format('Y-m-d\TH:i:s').'+00:00';
+
+        return $flight;
     }
 
     private function atCheckout(): void
