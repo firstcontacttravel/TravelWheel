@@ -2311,7 +2311,7 @@ class FlightBookingController extends Controller
             $booking->update(['payment_status' => 'paid', 'booking_status' => 'failed']);
             $this->_sendTicketingFailureAlert(
                 $booking->fresh(),
-                'TravelFlex payments received, but the held fare could not be reconfirmed ('.$reconfirmed['reason'].'). Rebook or refund.',
+                'TravelFlex payments received, but the held fare could not be reconfirmed ('.$reconfirmed['reason'].': '.$reconfirmed['detail'].'). Nothing was reserved. Rebook or refund.',
             );
 
             return 'Both payments were received, but we could not confirm your seat automatically. TravelWheel has been alerted and will contact you shortly.';

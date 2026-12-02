@@ -3,6 +3,7 @@
 namespace App\Services\Flights;
 
 use App\Models\FlightBooking;
+use App\Support\FareConditions;
 use App\Support\FlightMarkup;
 use App\Support\FlightMatch;
 use Carbon\Carbon;
@@ -84,16 +85,22 @@ class FlightPlatformHold
     }
 
     /**
-     * Finds the held flight again and re-prices it.
+     * Finds the held fare again and re-prices it.
+     *
+     * Only an offer with the same flights, cabin, bags and refund rules will
+     * do (FareConditions): one flight is sold at several fares, and the
+     * cheapest is often a lesser one than the customer chose.
      *
      * ok: the fresh flight (marked up) — its fareSourceCode is a live token
      * for the supplier's next call. Otherwise reason is unavailable,
-     * price_increased or unconfirmed, with the customer-facing message.
+     * fare_differs (the flight is there, but only at other fares),
+     * price_increased or unconfirmed, with the customer-facing message and a
+     * detail line for support.
      *
      * $acceptedPrice replaces the held price as the limit, for a company that
      * has agreed to a higher fare.
      *
-     * @return array{ok: bool, reason?: string, message?: string, flight?: array, approved_price?: float, current_price?: float}
+     * @return array{ok: bool, reason?: string, message?: string, detail?: string, flight?: array, approved_price?: float, current_price?: float}
      */
     public function reconfirm(FlightBooking $booking, ?float $acceptedPrice = null): array
     {
@@ -114,13 +121,20 @@ class FlightPlatformHold
             }
 
             $matchKey = FlightMatch::key($held);
-            $candidate = collect((array) ($search['data']['flights'] ?? []))
-                ->filter(fn ($flight): bool => is_array($flight) && FlightMatch::key($flight) === $matchKey)
+            $sameFlight = collect((array) ($search['data']['flights'] ?? []))
+                ->filter(fn ($flight): bool => is_array($flight) && FlightMatch::key($flight) === $matchKey);
+
+            if ($sameFlight->isEmpty()) {
+                return $this->refuse('unavailable', $booking, 'flight not found in a fresh search');
+            }
+
+            $candidate = $sameFlight
+                ->filter(fn (array $flight): bool => FareConditions::same($held, $flight))
                 ->sortBy(fn (array $flight): float => (float) ($flight['price'] ?? INF))
                 ->first();
 
             if ($candidate === null) {
-                return $this->refuse('unavailable', $booking, 'flight not found in a fresh search');
+                return $this->refuse('fare_differs', $booking, 'the flight is still on sale, but not at a fare with the same bags and refund rules');
             }
 
             $selected = $supplier->select(
@@ -267,8 +281,9 @@ class FlightPlatformHold
         return [
             'ok' => false,
             'reason' => $reason,
+            'detail' => $detail,
             'message' => match ($reason) {
-                'unavailable' => self::UNAVAILABLE,
+                'unavailable', 'fare_differs' => self::UNAVAILABLE,
                 'price_increased' => self::PRICE_INCREASED,
                 default => self::UNCONFIRMED,
             },

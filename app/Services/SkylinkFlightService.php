@@ -490,6 +490,8 @@ class SkylinkFlightService implements FlightSupplier
             'currency' => 'USD',
             'isRefundable' => (bool) ($firstLeg['refundable'] ?? false),
             'fareType' => (bool) ($raw['is_private_fare'] ?? false) ? 'Private' : 'Public',
+            // The airline's name for the fare ("Economy Flex"); often not given.
+            'fareBrand' => data_get($raw, 'fare_rules.branded_fare') ?: ($raw['branded_fare'] ?? null),
             'ticketType' => 'eTicket',
             'isPassportMandatory' => false,
             'directionInd' => strtolower((string) ($criteria['trip'] ?? 'oneway')),

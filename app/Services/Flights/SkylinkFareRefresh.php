@@ -39,8 +39,8 @@ class SkylinkFareRefresh
 
     /**
      * ok: the booking now holds a freshly priced token. Otherwise reason is
-     * unavailable, price_increased or unconfirmed, with the customer message
-     * for before payment and a detail line for support.
+     * unavailable, fare_differs, price_increased or unconfirmed, with the
+     * customer message for before payment and a detail line for support.
      *
      * With $acceptedPrice, a company has agreed to a higher fare: that becomes
      * the limit, and the booking moves to the fare just priced.
@@ -84,7 +84,7 @@ class SkylinkFareRefresh
             return $this->refuse(
                 $reconfirmed['reason'] ?? 'unconfirmed',
                 $booking,
-                're-pricing failed ('.($selected['message'] ?? 'no message').'), then the fresh search could not reconfirm the fare',
+                're-pricing failed ('.($selected['message'] ?? 'no message').'), then the fresh search could not reconfirm the fare: '.($reconfirmed['detail'] ?? 'no detail given'),
                 true,
             ) + array_filter(['current_price' => $reconfirmed['current_price'] ?? null]);
         }
@@ -115,7 +115,7 @@ class SkylinkFareRefresh
             'reason' => $reason,
             'detail' => $detail,
             'message' => match ($reason) {
-                'unavailable' => self::UNAVAILABLE,
+                'unavailable', 'fare_differs' => self::UNAVAILABLE,
                 'price_increased' => self::PRICE_INCREASED,
                 default => self::UNCONFIRMED,
             },

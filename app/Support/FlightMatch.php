@@ -55,7 +55,8 @@ class FlightMatch
         return $airline.($number === '' ? '0' : $number).'@'.$departure;
     }
 
-    private static function segments(array $flight): array
+    /** Every leg flown: outbound, return and multi-city, in order. */
+    public static function segments(array $flight): array
     {
         $segments = [];
 
