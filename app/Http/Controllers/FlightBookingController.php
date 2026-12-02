@@ -120,7 +120,29 @@ class FlightBookingController extends Controller
             'bookingIntent' => $checkoutIntent,
         ]);
 
-        return redirect()->route('flights.booking');
+        return redirect()->route('flights.booking')->with('fareChange', $this->_fareChange($searchedFlight, $mappedFlight));
+    }
+
+    /**
+     * The fare on the results page against the one the airline just confirmed,
+     * when they differ by more than currency rounding. The booking page asks
+     * about a rise and mentions a drop. Compares the prices themselves:
+     * SkyLink's price_changed is often false when its price has moved.
+     *
+     * @return array{old: float, new: float}|null
+     */
+    private function _fareChange(?array $searchedFlight, array $mappedFlight): ?array
+    {
+        $old = (float) ($searchedFlight['price'] ?? 0);
+        $new = (float) ($mappedFlight['price'] ?? 0);
+
+        if ($old <= 0 || $new <= 0 || ($searchedFlight['currency'] ?? null) !== ($mappedFlight['currency'] ?? null)) {
+            return null;
+        }
+
+        return abs($new - $old) > (float) config('flights.platform_hold.price_tolerance', 50)
+            ? ['old' => $old, 'new' => $new]
+            : null;
     }
 
     /**

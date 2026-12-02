@@ -2135,7 +2135,7 @@
                                                         This airline didn't publish a change policy. Ask us before booking if you may need to move your dates.
                                                     </span>
                                                     <span class="sr-policy-note" x-show="fb.changeAllowed === true"
-                                                          x-text="'Penalty ' + _fmtPrice(fb.changePenalty, flight.currency)"></span>
+                                                          x-text="fb.changePenalty === null ? 'The airline may charge a fee' : 'Penalty ' + _fmtPrice(fb.changePenalty, flight.currency)"></span>
                                                 </span>
                                             </div>
                                         </div>

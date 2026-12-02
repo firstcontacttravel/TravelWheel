@@ -8,6 +8,7 @@ use App\Models\CompanyTraveller;
 use App\Services\Corporate\CompanyTravellers;
 use App\Services\Corporate\CorporateContext;
 use Carbon\CarbonInterface;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class FlightBooking extends Component
@@ -24,6 +25,11 @@ class FlightBooking extends Component
     public array  $extraServices = [];
     public array  $fareRules = [];
     public string $tripType = '';
+
+    // The fare moved between the results page and here: ['old' => , 'new' => ].
+    // Kept on the component because the flashed value is gone by the first update.
+    #[Locked]
+    public ?array $fareChange = null;
 
     // ── Contact ───────────────────────────────────────────────────────────────
     public string $contactEmail        = '';
@@ -150,6 +156,7 @@ class FlightBooking extends Component
         $this->extraServices        = session('extraServices', []);
         $this->fareRules            = session('fareRules', []);
         $this->tripType             = session('tripType', '');
+        $this->fareChange           = session('fareChange');
 
         // A booker gets the booking emails unless they change it for this booking.
         // Staff booking for a company start from the company's contact.

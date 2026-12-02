@@ -97,6 +97,52 @@ class SkylinkPenaltyMappingTest extends TestCase
         $this->assertFalse(app(TravelFlexRiskAssessmentService::class)->assess($flight)['eligible']);
     }
 
+    public function test_penalties_found_only_under_fare_rules_are_used(): void
+    {
+        $flight = FlightMarkup::apply($this->map($this->offerWithRulesOnly(
+            ['allowed' => true, 'amount' => 211500, 'currency' => 'NGN', 'text' => null],
+            ['allowed' => true, 'amount' => null, 'currency' => null, 'text' => null],
+        )), null);
+        $adult = $flight['fareBreakdown'][0];
+
+        $this->assertTrue($adult['refundAllowed']);
+        $this->assertSame(211500.0, $adult['refundPenalty']);
+        // Changes are allowed, but the airline gave no amount: not a free change.
+        $this->assertTrue($adult['changeAllowed']);
+        $this->assertNull($adult['changePenalty']);
+        $this->assertTrue(app(TravelFlexRiskAssessmentService::class)->assess($flight)['eligible']);
+    }
+
+    public function test_the_top_level_penalty_wins_over_fare_rules(): void
+    {
+        $offer = $this->offer();
+        $offer['fare_rules']['cancel_penalty'] = ['allowed' => true, 'amount' => 1, 'currency' => 'NGN'];
+
+        $this->assertSame(150.4, $this->map($offer)['fareBreakdown'][0]['refundPenalty']);
+    }
+
+    public function test_unknown_rules_are_non_refundable_with_no_change_policy_claimed(): void
+    {
+        $unknown = ['allowed' => null, 'amount' => null, 'currency' => null, 'text' => null];
+        $offer = $this->offerWithRulesOnly($unknown, $unknown);
+        $offer['segments'][0][0]['refundable'] = null;
+
+        $flight = $this->map($offer);
+
+        $this->assertFalse($flight['isRefundable']);
+        $this->assertFalse($flight['fareBreakdown'][0]['refundAllowed']);
+        $this->assertNull($flight['fareBreakdown'][0]['changeAllowed']);
+    }
+
+    private function offerWithRulesOnly(array $cancel, array $change): array
+    {
+        $offer = $this->offer();
+        unset($offer['refundable'], $offer['cancel_penalty'], $offer['change_penalty']);
+        $offer['fare_rules'] = ['cancel_penalty' => $cancel, 'change_penalty' => $change];
+
+        return $offer;
+    }
+
     private function map(array $offer, int $adults = 1, int $children = 0): array
     {
         return app(SkylinkFlightService::class)->mapSearchResult($offer, [

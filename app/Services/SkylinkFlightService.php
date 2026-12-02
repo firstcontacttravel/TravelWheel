@@ -71,7 +71,13 @@ class SkylinkFlightService implements FlightSupplier
         $startedAt = microtime(true);
 
         try {
-            $response = $this->request(fn ($client) => $client->post('flights/search', $payload), $this->timeoutFor('search'));
+            // SkyLink only compresses when asked. A search is 2 MB or more as
+            // plain JSON and about an eighth of that gzipped, and the download
+            // counts towards the timeout.
+            $response = $this->request(
+                fn ($client) => $client->withHeaders(['Accept-Encoding' => 'gzip'])->post('flights/search', $payload),
+                $this->timeoutFor('search'),
+            );
         } catch (\Throwable $exception) {
             // SkyLink keeps searching after we hang up and caches the answer:
             // an uncached LOS-CDG return, cut short at 8s and again at 25s,
@@ -613,6 +619,11 @@ class SkylinkFlightService implements FlightSupplier
      * payment than it needs to — never a smaller one. Not yet confirmed
      * with SkyLink.
      *
+     * Since 2026-12-02 every search offer also carries them under fare_rules,
+     * for many airlines only there. SkyLink says to go by the top-level ones,
+     * so those win when both are present. A fare_rules penalty whose values
+     * are all null means the airline sent no rules.
+     *
      * An offer without them keeps null — "Not specified" on the Fare Rules
      * tab, and ineligible for TravelFlex, which won't guess a penalty.
      */
@@ -622,8 +633,8 @@ class SkylinkFlightService implements FlightSupplier
         $baggage = (array) ($raw['baggage_allowance'] ?? []);
         $checkedBag = (string) ($baggage['checked'] ?? '');
         $cabinBag = (string) ($baggage['cabin'] ?? '');
-        $cancel = $this->penalty($raw['cancel_penalty'] ?? null);
-        $change = $this->penalty($raw['change_penalty'] ?? null);
+        $cancel = $this->penalty($raw['cancel_penalty'] ?? data_get($raw, 'fare_rules.cancel_penalty'));
+        $change = $this->penalty($raw['change_penalty'] ?? data_get($raw, 'fare_rules.change_penalty'));
 
         // SkyLink saying a refund isn't allowed outranks a leg saying the
         // fare is refundable.
@@ -680,7 +691,7 @@ class SkylinkFlightService implements FlightSupplier
             return ['allowed' => null, 'amount' => null];
         }
 
-        $allowed = array_key_exists('allowed', $penalty) ? (bool) $penalty['allowed'] : null;
+        $allowed = isset($penalty['allowed']) ? (bool) $penalty['allowed'] : null;
         $amount = $penalty['amount'] ?? null;
 
         if (! is_numeric($amount) || (float) $amount < 0) {
@@ -944,6 +955,10 @@ class SkylinkFlightService implements FlightSupplier
             // assumption regardless of which supplier sourced the flight.
             'currency' => 'USD',
         ];
+
+        if (($limit = (int) config('services.skylink.search_limit', 0)) > 0) {
+            $payload['limit'] = $limit;
+        }
 
         if ($trip === 'multi' && ! empty($criteria['multi_legs'])) {
             $payload['routes'] = array_map(fn (array $leg): array => [

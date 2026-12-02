@@ -716,6 +716,25 @@
     .bk-notice.warn { background: var(--amber-lt); color: var(--amber); border: 1px solid #fde8c8; }
     .bk-notice.danger { background: var(--red-lt); color: var(--red); border: 1px solid #fee4e2; }
     .bk-notice.green { background: var(--green-lt); color: var(--green-dk); border: 1px solid #9ae0bd; }
+
+    /* The fare rose since the results page. Same look and layers as that page's .sr-notice. */
+    .bk-fare-backdrop { position: fixed; inset: 0; z-index: var(--z-overlay, 1040); background: rgba(17,24,39,.44); }
+    .bk-fare {
+        position: fixed; z-index: var(--z-modal, 1050); top: 50%; left: 50%; transform: translate(-50%, -50%);
+        width: min(420px, calc(100% - 32px)); padding: 22px 20px 18px; border-radius: 18px;
+        background: #fff; box-shadow: 0 24px 54px rgba(17,24,39,.22); font-family: var(--font);
+    }
+    .bk-fare-title { margin: 0 0 6px; color: #111827; font-size: 17px; font-weight: 900; line-height: 1.25; }
+    .bk-fare-body { margin: 0 0 12px; color: #667085; font-size: 13px; line-height: 1.5; }
+    .bk-fare-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; color: #667085; font-size: 13px; }
+    .bk-fare-row.new { border-top: 1px solid #e8ebf2; color: #303191; font-size: 16px; font-weight: 900; }
+    .bk-fare-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    .bk-fare-actions > * {
+        display: flex; align-items: center; justify-content: center; min-height: 46px; border-radius: 10px;
+        border: 1px solid var(--gray-200); background: #fff; color: var(--gray-700);
+        font-family: var(--font); font-size: 13.5px; font-weight: 700; text-decoration: none; cursor: pointer;
+    }
+    .bk-fare-actions button { border-color: var(--blue); background: var(--blue); color: #fff; }
 </style>
 
 @php
@@ -918,6 +937,27 @@
                 @endforeach
             </div>
         </div>
+        @endif
+        {{-- The airline confirmed a different fare from the results page. A rise
+             needs a decision before the form; a drop is only mentioned. --}}
+        @if($fareChange && $fareChange['new'] > $fareChange['old'])
+            <div wire:key="fare-change" x-data="{ open: true }" x-show="open">
+                <div class="bk-fare-backdrop" aria-hidden="true"></div>
+                <section class="bk-fare" role="alertdialog" aria-modal="true" aria-labelledby="bk-fare-title" aria-describedby="bk-fare-body" x-trap.noscroll="open">
+                    <h2 class="bk-fare-title" id="bk-fare-title">The fare has changed</h2>
+                    <p class="bk-fare-body" id="bk-fare-body">The airline has updated the price of this flight since your search. Nothing has been charged. Would you like to continue at the new fare?</p>
+                    <div class="bk-fare-row"><span>Fare you selected</span><span>&#8358;{{ number_format($fareChange['old'], 2) }}</span></div>
+                    <div class="bk-fare-row new"><span>New fare</span><span>&#8358;{{ number_format($fareChange['new'], 2) }}</span></div>
+                    <div class="bk-fare-actions">
+                        <a href="{{ route('air.flight-s') }}">Back to results</a>
+                        <button type="button" @click="open = false">Continue</button>
+                    </div>
+                </section>
+            </div>
+        @elseif($fareChange)
+            <div class="bk-notice green" role="status" style="margin-bottom:12px;">
+                <span><strong>Good news: the fare has dropped.</strong> It is now &#8358;{{ number_format($fareChange['new'], 2) }}, down from &#8358;{{ number_format($fareChange['old'], 2) }}.</span>
+            </div>
         @endif
         {{-- Global notices --}}
         @if(!empty($flight['isPassportMandatory']))

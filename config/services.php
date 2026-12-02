@@ -104,6 +104,12 @@ return [
         // applied after the cache, so pricing config changes apply at once.
         // Set to 0 to disable.
         'search_cache_ttl' => (int) env('SKYLINK_SEARCH_CACHE_TTL', 180),
+
+        // Most offers SkyLink may return for one search: 150 if not sent, 700
+        // at most. More offers bring back flights the cap leaves out (a direct
+        // VS on LOS-LHR) but make a heavier results page: a 700-offer return
+        // search is 6.4 MB from SkyLink. Set to 0 to use SkyLink's default.
+        'search_limit' => (int) env('SKYLINK_SEARCH_LIMIT', 200),
     ],
 
     'seerbit' => [
