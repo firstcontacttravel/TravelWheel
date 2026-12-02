@@ -68,6 +68,7 @@ class CorporateFlightSession
         'travelFlexApplicant',
         'travelFlexDocPaths',
         'corporatePriceChange',
+        'fareCheck',
     ];
 
     public function __construct(

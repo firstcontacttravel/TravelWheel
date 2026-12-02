@@ -1,6 +1,6 @@
 # SkyLink Hold and Pay Later: Implementation Plan
 
-Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1-3 are on `main`. Phase 4 is built and tested locally, not committed. Phases 5 and 6 have not been started.**
+Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1-5 are on `main`. Phase 6, the staging checks and launch, is still to do.**
 
 ## What we are building
 
@@ -170,6 +170,8 @@ The staff question matters because the admin books SkyLink flights **only** thro
 **Deploy:** no migration.
 
 ## Phase 5: Slow re-checks
+
+**Built 2026-12-02.** Checked in a browser against live SkyLink search and pricing, with a stand-in for the payment gateway: a LOS-CDG return hold with a dead token reached payment, and with our search limit cut to 3 seconds the page retried three times by itself and then went on. TravelFlex deposits still show the "try again" message after a slow search. Trying again is usually quick.
 
 **Goal:** a slow search no longer looks like a missing fare.
 

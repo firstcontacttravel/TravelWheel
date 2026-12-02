@@ -457,7 +457,7 @@ class FlightBookingController extends Controller
                     return $refused;
                 }
 
-                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking, offerOther: true);
+                $refreshed = $this->_refreshBeforePayment($booking, 'wallet');
 
                 if (! $refreshed['ok']) {
                     return $this->_stopBeforePayment($booking, $refreshed);
@@ -592,9 +592,65 @@ class FlightBookingController extends Controller
     //  decide — a higher price, or another fare on the same flight
     // =========================================================================
 
+    /**
+     * Refreshes the fare for a customer about to pay ($action is what they
+     * pressed: card, wallet or accept). When finding it again takes too long,
+     * the result is still_searching and _stopBeforePayment() sends them to a
+     * page that asks again by itself, as the results page does. The last of
+     * those tries counts as a failure like any other.
+     */
+    private function _refreshBeforePayment(FlightBooking $booking, string $action, ?float $accepted = null, ?array $otherFare = null): array
+    {
+        $earlier = session('fareCheck');
+        $attempt = is_array($earlier) && $earlier['booking_id'] === $booking->id && $earlier['action'] === $action && $earlier['at'] > now()->subMinutes(2)->timestamp
+            ? (int) $earlier['attempt'] + 1
+            : 1;
+
+        $result = app(SkylinkFareRefresh::class)->refresh(
+            $booking,
+            $accepted,
+            offerOther: true,
+            chosen: $otherFare,
+            canRetry: $attempt < FlightSupplierSearchController::MAX_ATTEMPTS,
+            searchOnly: $attempt > 1,
+        );
+
+        ($result['reason'] ?? null) === 'still_searching'
+            ? session(['fareCheck' => ['booking_id' => $booking->id, 'action' => $action, 'attempt' => $attempt, 'at' => now()->timestamp]])
+            : session()->forget('fareCheck');
+
+        return $result;
+    }
+
+    /** "We're confirming your fare": presses the customer's button again for them. */
+    public function fareCheck()
+    {
+        $check = session('fareCheck');
+        $route = is_array($check) ? ['card' => 'flights.payment.gateway.process', 'wallet' => 'flights.payment.wallet', 'accept' => 'flights.price-change.accept'][$check['action']] ?? null : null;
+
+        // Nothing to check, or a try was refused (two tabs, say): say so on the
+        // payment page rather than going round again.
+        if ($route === null || $check['at'] <= now()->subMinutes(2)->timestamp || session()->has('errors')) {
+            session()->forget('fareCheck');
+
+            return redirect()->route('flights.payment.gateway')->withErrors(session('errors')?->getBag('default')->getMessages() ?? []);
+        }
+
+        return response()
+            ->view('livewire.pages.flight.flight-fare-check', ['action' => route($route), 'attempt' => (int) $check['attempt']])
+            ->header('Cache-Control', 'no-store');
+    }
+
     /** The fare couldn't be refreshed as held, and nothing has been charged. */
     private function _stopBeforePayment(FlightBooking $booking, array $refreshed): \Illuminate\Http\RedirectResponse
     {
+        if ($refreshed['reason'] === 'still_searching') {
+            // The page the next request needs to find this booking again.
+            session(['flightBookingDbId' => $booking->id, 'bookingRef' => $booking->booking_ref]);
+
+            return redirect()->route('flights.fare-check');
+        }
+
         if ($refreshed['reason'] === 'price_increased' && isset($refreshed['current_price'])) {
             return $this->_askToAcceptNewPrice($booking, (float) $refreshed['current_price']);
         }
@@ -727,7 +783,7 @@ class FlightBookingController extends Controller
      * booker agreed to a specific price, so a further rise asks them again
      * rather than going ahead. Nothing is charged here.
      */
-    public function acceptPriceChange(Request $request, SkylinkFareRefresh $refresh)
+    public function acceptPriceChange(Request $request)
     {
         $booking = $this->_priceChangeBooking();
 
@@ -738,7 +794,7 @@ class FlightBookingController extends Controller
         $accepted = (float) session('corporatePriceChange.new_fare');
         $otherFare = session('corporatePriceChange.other_fare');
         $before = (array) $booking->flight_snapshot;
-        $result = $refresh->refresh($booking, $accepted, offerOther: true, chosen: $otherFare);
+        $result = $this->_refreshBeforePayment($booking, 'accept', $accepted, $otherFare);
 
         if (! $result['ok']) {
             if ($result['reason'] === 'price_increased' && isset($result['current_price'])) {
@@ -1920,7 +1976,7 @@ class FlightBookingController extends Controller
                     return $refused;
                 }
 
-                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking, offerOther: true);
+                $refreshed = $this->_refreshBeforePayment($booking, 'card');
 
                 if (! $refreshed['ok']) {
                     return $this->_stopBeforePayment($booking, $refreshed);
@@ -2251,7 +2307,7 @@ class FlightBookingController extends Controller
         // can't be refreshed goes to support (rebook or refund), like any
         // reservation that fails after payment. A wallet payment re-priced a
         // moment ago, with no trip to a gateway in between.
-        $refreshed = $fareJustRefreshed ? ['ok' => true] : app(SkylinkFareRefresh::class)->refresh($booking);
+        $refreshed = $fareJustRefreshed ? ['ok' => true] : app(SkylinkFareRefresh::class)->refresh($booking, askTwice: true);
 
         if (! $refreshed['ok']) {
             $booking->update(['payment_status' => 'paid', 'booking_status' => 'failed']);
@@ -2582,7 +2638,7 @@ class FlightBookingController extends Controller
     private function _reservePlatformHeldBooking(FlightBooking $booking): ?string
     {
         $hold = app(FlightPlatformHold::class);
-        $reconfirmed = $hold->reconfirm($booking);
+        $reconfirmed = $hold->reconfirm($booking, askTwice: true);
 
         if (! $reconfirmed['ok']) {
             $booking->update(['payment_status' => 'paid', 'booking_status' => 'failed']);

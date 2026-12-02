@@ -52,14 +52,25 @@ class SkylinkFareRefresh
      * $offerOther is for before payment only: if the fare has gone, a refusal
      * carries another on the same flight to offer (FlightPlatformHold).
      *
+     * $canRetry and $askTwice: see FlightPlatformHold::reconfirm(). With
+     * $searchOnly the token is known to have expired, so it isn't tried again.
+     *
      * @return array{ok: bool, researched: bool, reason?: string, message?: string, detail?: string, current_price?: float, flight?: array}
      */
-    public function refresh(FlightBooking $booking, ?float $acceptedPrice = null, bool $offerOther = false, ?array $chosen = null): array
+    public function refresh(
+        FlightBooking $booking,
+        ?float $acceptedPrice = null,
+        bool $offerOther = false,
+        ?array $chosen = null,
+        bool $canRetry = false,
+        bool $askTwice = false,
+        bool $searchOnly = false,
+    ): array
     {
         $held = $chosen ?? (array) ($booking->flight_snapshot ?? []);
 
         try {
-            $selected = $this->skylink->select(
+            $selected = $searchOnly ? ['error' => true, 'message' => 'already tried'] : $this->skylink->select(
                 (string) ($chosen['fareSourceCode'] ?? $booking->fare_source_code),
                 $held,
                 $this->hold->criteriaFor($booking, $held),
@@ -85,7 +96,7 @@ class SkylinkFareRefresh
 
         // The token itself has expired: find the same flight again. This is
         // the slow path (a full search), taken only when re-pricing failed.
-        $reconfirmed = $this->hold->reconfirm($booking, $acceptedPrice, $offerOther, $chosen);
+        $reconfirmed = $this->hold->reconfirm($booking, $acceptedPrice, $offerOther, $chosen, $canRetry, $askTwice);
 
         if (! $reconfirmed['ok']) {
             return $this->refuse(

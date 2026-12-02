@@ -295,6 +295,8 @@ Route::get('/flights/pending', [FlightBookingController::class, 'pending'])->nam
 // Final confirmation (WebFare confirmed OR Non-LCC ticketed)
 // A company's fare rose before payment: show it and let the booker decide.
 Route::get('/flights/price-change', [FlightBookingController::class, 'priceChange'])->name('flights.price-change');
+// Finding a held fare again is taking a while: asks again by itself.
+Route::get('/flights/confirming-fare', [FlightBookingController::class, 'fareCheck'])->name('flights.fare-check');
 Route::post('/flights/price-change/accept', [FlightBookingController::class, 'acceptPriceChange'])->middleware('throttle:flights-book')->name('flights.price-change.accept');
 
 Route::get('/flights/confirmation', [FlightBookingController::class, 'confirmation'])->name('flights.confirmation');

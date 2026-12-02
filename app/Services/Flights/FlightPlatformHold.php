@@ -163,9 +163,22 @@ class FlightPlatformHold
      * the held one did, or failing that the cheapest. Only for a customer who
      * can be asked — never after payment.
      *
+     * A search can outlast our time limit; the API finishes it meanwhile and
+     * the next ask is quick. $canRetry: the caller can ask again in another
+     * request, so that timeout is refused as still_searching and isn't held
+     * against the API. $askTwice: ask again here, once. That can take twice as
+     * long, so it is only for after payment, where giving up costs more.
+     *
      * @return array{ok: bool, reason?: string, message?: string, detail?: string, flight?: array, approved_price?: float, current_price?: float}
      */
-    public function reconfirm(FlightBooking $booking, ?float $acceptedPrice = null, bool $offerOther = false, ?array $chosen = null): array
+    public function reconfirm(
+        FlightBooking $booking,
+        ?float $acceptedPrice = null,
+        bool $offerOther = false,
+        ?array $chosen = null,
+        bool $canRetry = false,
+        bool $askTwice = false,
+    ): array
     {
         $key = $booking->supplier ?: 'travelnext';
         $held = $chosen ?? (array) ($booking->flight_snapshot ?? []);
@@ -177,7 +190,15 @@ class FlightPlatformHold
 
             $supplier = $this->registry->get($key);
             $criteria = $this->criteriaFor($booking, $held);
-            $search = $supplier->search($criteria);
+            $search = $supplier->search($criteria, ['final_attempt' => ! $canRetry && ! $askTwice]);
+
+            if (($search['retry'] ?? false) && $askTwice) {
+                $search = $supplier->search($criteria, ['final_attempt' => ! $canRetry]);
+            }
+
+            if ($search['retry'] ?? false) {
+                return $this->refuse('still_searching', $booking, 'the search was still running when we stopped waiting');
+            }
 
             if ($search['error'] ?? true) {
                 return $this->refuse('unconfirmed', $booking, 'search failed: '.($search['message'] ?? ''));
