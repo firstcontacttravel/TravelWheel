@@ -97,15 +97,21 @@ class FlightPlatformHold
      * price_increased or unconfirmed, with the customer-facing message and a
      * detail line for support.
      *
-     * $acceptedPrice replaces the held price as the limit, for a company that
-     * has agreed to a higher fare.
+     * $acceptedPrice replaces the held price as the limit, for a customer who
+     * has agreed to a higher fare. $chosen replaces the held fare itself, for
+     * one who has agreed to another fare on the flight.
+     *
+     * With $offerOther, fare_differs also carries the other fare to offer
+     * (marked up and priced, as `flight`): the cheapest that gives everything
+     * the held one did, or failing that the cheapest. Only for a customer who
+     * can be asked — never after payment.
      *
      * @return array{ok: bool, reason?: string, message?: string, detail?: string, flight?: array, approved_price?: float, current_price?: float}
      */
-    public function reconfirm(FlightBooking $booking, ?float $acceptedPrice = null): array
+    public function reconfirm(FlightBooking $booking, ?float $acceptedPrice = null, bool $offerOther = false, ?array $chosen = null): array
     {
         $key = $booking->supplier ?: 'travelnext';
-        $held = (array) ($booking->flight_snapshot ?? []);
+        $held = $chosen ?? (array) ($booking->flight_snapshot ?? []);
 
         try {
             if (! $this->control->isEnabled($key)) {
@@ -133,21 +139,37 @@ class FlightPlatformHold
                 ->sortBy(fn (array $flight): float => (float) ($flight['price'] ?? INF))
                 ->first();
 
+            $price = function (array $offer) use ($supplier, $criteria, $booking): array {
+                $selected = $supplier->select((string) $offer['fareSourceCode'], FlightMarkup::apply($offer, $booking->company), $criteria);
+
+                return ($selected['error'] ?? true)
+                    ? [null, (string) ($selected['message'] ?? '')]
+                    : [FlightMarkup::apply($selected['data']['flight'], $booking->company), ''];
+            };
+
             if ($candidate === null) {
-                return $this->refuse('fare_differs', $booking, 'the flight is still on sale, but not at a fare with the same bags and refund rules');
+                $other = $offerOther ? $sameFlight
+                    ->sortBy([
+                        fn (array $a, array $b): int => FareConditions::atLeastAsGood($held, $b) <=> FareConditions::atLeastAsGood($held, $a),
+                        fn (array $a, array $b): int => (float) ($a['price'] ?? INF) <=> (float) ($b['price'] ?? INF),
+                    ])
+                    ->first() : null;
+                [$otherFare] = $other === null ? [null] : $price($other);
+
+                return $this->refuse(
+                    'fare_differs',
+                    $booking,
+                    'the flight is still on sale, but not at a fare with the same bags and refund rules',
+                    $otherFare === null ? [] : ['flight' => $otherFare, 'current_price' => (float) ($otherFare['price'] ?? 0)],
+                );
             }
 
-            $selected = $supplier->select(
-                (string) $candidate['fareSourceCode'],
-                FlightMarkup::apply($candidate, $booking->company),
-                $criteria,
-            );
+            [$fresh, $problem] = $price($candidate);
 
-            if ($selected['error'] ?? true) {
-                return $this->refuse('unavailable', $booking, 'fare could not be verified: '.($selected['message'] ?? ''));
+            if ($fresh === null) {
+                return $this->refuse('unavailable', $booking, 'fare could not be verified: '.$problem);
             }
 
-            $fresh = FlightMarkup::apply($selected['data']['flight'], $booking->company);
             $approved = $acceptedPrice ?? (float) ($held['price'] ?? 0);
             $current = (float) ($fresh['price'] ?? 0);
             $tolerance = (float) config('flights.platform_hold.price_tolerance', 50);
@@ -156,6 +178,7 @@ class FlightPlatformHold
                 return $this->refuse('price_increased', $booking, "fare rose from {$approved} to {$current}", [
                     'approved_price' => $approved,
                     'current_price' => $current,
+                    'flight' => $fresh,
                 ]);
             }
 
@@ -215,6 +238,22 @@ class FlightPlatformHold
                 'customer_price' => $newFare,
             ]),
             'total_price' => round((float) $booking->total_price + $newFare - $oldFare, 2),
+        ]);
+    }
+
+    /**
+     * Moves the booking to another fare on the same flight that the customer
+     * has agreed to: its price, and its bags and rules, which emails, the
+     * e-ticket and the admin all read from the snapshot.
+     */
+    public function adoptOtherFare(FlightBooking $booking, array $fresh): void
+    {
+        $this->adoptAcceptedPrice($booking, $fresh);
+        $booking->refresh();
+
+        $booking->update([
+            'flight_snapshot' => array_merge((array) $booking->flight_snapshot, $fresh),
+            'fare_type' => $fresh['fareType'] ?? $booking->fare_type,
         ]);
     }
 

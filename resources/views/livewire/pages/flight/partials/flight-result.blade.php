@@ -379,7 +379,7 @@
     .sr-card {
         display: grid;
         grid-template-columns: minmax(0, 1fr) 218px;
-        grid-template-areas: "main rail" "details details";
+        grid-template-areas: "main rail" "fares fares" "details details";
         background: #fff;
         border: 1px solid var(--gray-200);
         border-radius: var(--radius);
@@ -508,7 +508,7 @@
 
     /* Responsive — the rail unstacks under the itinerary and goes horizontal */
     @media (max-width: 860px) {
-        .sr-card { grid-template-columns: 1fr; grid-template-areas: "main" "rail" "details"; }
+        .sr-card { grid-template-columns: 1fr; grid-template-areas: "main" "rail" "fares" "details"; }
         .sr-card-main { padding: 15px 16px 0; }
         .sr-card-price-wrap {
             flex-direction: row; align-items: center; justify-content: space-between;
@@ -532,6 +532,40 @@
         .sr-book-btn, .sr-installment-btn { flex: 1; min-width: 0; }
         .sr-head-tags { margin-left: 0; width: 100%; }
         .sr-card-head { flex-wrap: wrap; }
+    }
+
+    /*
+     * ── Other fares on the same flight ──
+     * A card shows the cheapest fare. The same seats are often sold with more
+     * bags or a refund for a little more, and those are listed here rather
+     * than as cards that look like the same flight twice.
+     */
+    .sr-fares { grid-area: fares; border-top: 1px solid var(--gray-100); background: #fcfcfe; }
+    .sr-fares-toggle {
+        display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 20px;
+        border: 0; background: transparent; color: var(--blue); cursor: pointer; text-align: left;
+        font-family: var(--font); font-size: 12.5px; font-weight: 700;
+    }
+    .sr-fares-toggle:hover { background: var(--blue-lt); }
+    .sr-fares-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+    .sr-fares-toggle .sr-ic { margin-left: auto; transition: transform .18s ease; }
+    .sr-fares-toggle[aria-expanded="true"] .sr-ic { transform: rotate(180deg); }
+    .sr-fares-note { color: var(--gray-500); font-weight: 500; }
+    .sr-fare-row { display: flex; align-items: center; gap: 12px 16px; padding: 12px 20px; border-top: 1px solid var(--gray-100); }
+    .sr-fare-row-main { flex: 1 1 auto; min-width: 0; }
+    .sr-fare-row-name { color: var(--gray-900); font-size: 13px; font-weight: 700; }
+    .sr-fare-row-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sr-fare-row-price { text-align: right; white-space: nowrap; color: var(--gray-900); font-size: 15px; font-weight: 700; }
+    .sr-fare-row-diff { color: var(--gray-500); font-size: 11.5px; font-weight: 500; }
+    .sr-fare-row-actions { display: flex; gap: 8px; }
+    .sr-fare-row-actions .sr-book-btn { width: auto; min-width: 104px; }
+    .sr-fare-row-actions .sr-installment-btn { width: auto; min-width: 96px; }
+    @media (max-width: 860px) {
+        .sr-fares-toggle { padding-inline: 16px; }
+        .sr-fare-row { flex-wrap: wrap; padding: 12px 16px; }
+        .sr-fare-row-main { flex: 1 1 55%; }
+        .sr-fare-row-actions { flex: 1 1 100%; }
+        .sr-fare-row-actions .sr-book-btn, .sr-fare-row-actions .sr-installment-btn { flex: 1; min-width: 0; min-height: 44px; }
     }
 
     /*
@@ -1999,6 +2033,47 @@
                         </div>
                     </div>
 
+                    {{-- Better fares on this same flight, when there are any --}}
+                    <template x-if="(flight.otherFares || []).length > 0">
+                        <div class="sr-fares">
+                            <button type="button" class="sr-fares-toggle" :aria-expanded="faresOpenId === flight.id ? 'true' : 'false'"
+                                    @click="faresOpenId = faresOpenId === flight.id ? null : flight.id">
+                                <span x-text="flight.otherFares.length === 1 ? '1 more fare on this flight' : flight.otherFares.length + ' more fares on this flight'"></span>
+                                <span class="sr-fares-note" x-text="_otherFaresNote(flight)"></span>
+                                <span class="sr-ic sr-ic-sm sr-ic-chevron" aria-hidden="true"></span>
+                            </button>
+                            <template x-if="faresOpenId === flight.id">
+                                <div>
+                                    <template x-for="fare in flight.otherFares" :key="(fare.source || '') + fare.fareSourceCode">
+                                        <div class="sr-fare-row">
+                                            <div class="sr-fare-row-main">
+                                                <div class="sr-fare-row-name" x-text="fare.fareBrand || 'Another ' + (fare.cabin || '') + ' fare'"></div>
+                                                <div class="sr-fare-row-tags">
+                                                    <span class="sr-tag sr-tag-neutral" x-text="_luggageLabel(fare) + ' checked'"></span>
+                                                    <span class="sr-tag" :class="fare.isRefundable ? 'sr-tag-good' : 'sr-tag-warn'" x-text="fare.isRefundable ? 'Refundable' : 'Non-refundable'"></span>
+                                                    <span class="sr-tag sr-tag-good" x-show="fare.fareFeatures?.change">Changes allowed</span>
+                                                </div>
+                                            </div>
+                                            <div class="sr-fare-row-price">
+                                                <div x-text="_fmtPrice(fare.price, fare.currency)"></div>
+                                                <div class="sr-fare-row-diff" x-text="'+' + _fmtPrice(Math.round((fare.price - flight.price) * 100) / 100, fare.currency)"></div>
+                                            </div>
+                                            <div class="sr-fare-row-actions">
+                                                <button type="button" class="sr-book-btn" @click="selectFlight(fare)">Book now</button>
+                                                @unless ($corporateCompany ?? null)
+                                                <button type="button" class="sr-installment-btn" x-show="canUseTravelFlex(fare)" @click="selectTravelFlex(fare)">
+                                                    <span class="sr-installment-btn-price" x-text="_travelFlexInstallmentPrice(fare)"></span>
+                                                    <span class="sr-installment-btn-label">TravelFlex</span>
+                                                </button>
+                                                @endunless
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+
                     {{-- ══ Expandable Detail Panel ══ --}}
                     <div class="sr-detail-panel" x-show="expandedId === flight.id" x-transition>
 
@@ -2321,6 +2396,7 @@
             skylinkBookable: true,
 
             expandedId: null,
+            faresOpenId: null,
             activeTab:  {},
 
             cabinBagLabel(value) {
@@ -2601,14 +2677,49 @@
                 return `${chain}|${String(flight.cabinCode || '').toUpperCase()}`;
             },
 
-            // Merges incoming flights into the existing list. Duplicates of an
-            // existing flight are resolved by price — the cheaper supplier
-            // wins, and on an exact tie the one higher in the admin's Flight
-            // APIs order — since both are bookable (skylinkBookable
-            // gates this: while false, a duplicate would keep its bookable
-            // TravelNext copy instead, so a customer is never shown a lower
-            // price they can't actually select). Non-duplicate SkyLink
-            // flights are always added — the real inventory expansion.
+            // One flight's offers as a single card: the cheapest, with the
+            // dearer ones worth paying for in its otherFares. An offer is
+            // worth it only if it beats every cheaper one on bags, refund or
+            // changes; anything else is the same ticket for more money. On an
+            // exact tie the API higher in the admin's Flight APIs order wins,
+            // then whichever arrived first.
+            // While skylinkBookable is false a flight keeps its bookable
+            // TravelNext offers only, so a customer is never shown a price
+            // they can't select.
+            _groupFares(offers) {
+                const bookable = this.skylinkBookable ? offers : offers.filter(o => o.source !== 'skylink');
+                const sorted = [...(bookable.length ? bookable : offers)]
+                    .sort((a, b) => a.price - b.price || this._supplierRank(a) - this._supplierRank(b));
+                const kept = [];
+
+                sorted.forEach(offer => {
+                    if (!kept.some(cheaper => this._coversFare(cheaper, offer))) kept.push(offer);
+                });
+
+                const [card, ...others] = kept;
+                others.forEach(other => { other.otherFares = []; });
+                card.otherFares = others;
+
+                return card;
+            },
+
+            // The cheaper offer gives everything this one does. Flights stored
+            // before fareFeatures existed always cover, as they used to.
+            _coversFare(cheaper, offer) {
+                const a = cheaper.fareFeatures, b = offer.fareFeatures;
+
+                return !a || !b || (a.checked >= b.checked && a.refund >= b.refund && a.change >= b.change);
+            },
+
+            _otherFaresNote(flight) {
+                const refundable = flight.isRefundable ? null : flight.otherFares.find(f => f.isRefundable);
+                const fare = refundable || flight.otherFares[0];
+
+                return (refundable ? 'refundable from ' : 'from ') + this._fmtPrice(fare.price, fare.currency);
+            },
+
+            // Merges incoming flights into the existing list, one card per
+            // flight (see _groupFares). A flight not seen yet is always added.
             _dedupeMerge(existing, incoming) {
                 const bySignature = new Map(existing.map(f => [this._flightSignature(f), f]));
                 const merged = [...existing];
@@ -2628,14 +2739,13 @@
                         return;
                     }
 
-                    const cheaper = flight.price < duplicate.price;
-                    const tieButPreferred = flight.price === duplicate.price && this._supplierRank(flight) < this._supplierRank(duplicate);
+                    const card = this._groupFares([duplicate, ...(duplicate.otherFares || []), flight]);
 
-                    if (this.skylinkBookable && (cheaper || tieButPreferred)) {
+                    if (card !== duplicate) {
                         const idx = merged.indexOf(duplicate);
-                        if (idx !== -1) merged[idx] = flight;
-                        bySignature.set(signature, flight);
-                        addedIds.push(flight.id);
+                        if (idx !== -1) merged[idx] = card;
+                        bySignature.set(signature, card);
+                        addedIds.push(card.id);
                     }
                 });
 

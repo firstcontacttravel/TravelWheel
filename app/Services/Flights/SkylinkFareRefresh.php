@@ -42,18 +42,22 @@ class SkylinkFareRefresh
      * unavailable, fare_differs, price_increased or unconfirmed, with the
      * customer message for before payment and a detail line for support.
      *
-     * With $acceptedPrice, a company has agreed to a higher fare: that becomes
-     * the limit, and the booking moves to the fare just priced.
+     * With $acceptedPrice, the customer has agreed to a higher fare: that
+     * becomes the limit, and the booking moves to the fare just priced. With
+     * $chosen as well, they agreed to another fare on the same flight.
      *
-     * @return array{ok: bool, researched: bool, reason?: string, message?: string, detail?: string, current_price?: float}
+     * $offerOther is for before payment only: if the fare has gone, a refusal
+     * carries another on the same flight to offer (FlightPlatformHold).
+     *
+     * @return array{ok: bool, researched: bool, reason?: string, message?: string, detail?: string, current_price?: float, flight?: array}
      */
-    public function refresh(FlightBooking $booking, ?float $acceptedPrice = null): array
+    public function refresh(FlightBooking $booking, ?float $acceptedPrice = null, bool $offerOther = false, ?array $chosen = null): array
     {
-        $held = (array) ($booking->flight_snapshot ?? []);
+        $held = $chosen ?? (array) ($booking->flight_snapshot ?? []);
 
         try {
             $selected = $this->skylink->select(
-                (string) $booking->fare_source_code,
+                (string) ($chosen['fareSourceCode'] ?? $booking->fare_source_code),
                 $held,
                 $this->hold->criteriaFor($booking, $held),
             );
@@ -68,17 +72,17 @@ class SkylinkFareRefresh
 
             if ($current > $shown + (float) config('flights.platform_hold.price_tolerance', 50)) {
                 return $this->refuse('price_increased', $booking, "fare rose from {$shown} to {$current} on re-pricing", false)
-                    + ['current_price' => $current];
+                    + ['current_price' => $current, 'flight' => $fresh];
             }
 
-            $this->adopt($booking, $fresh, $acceptedPrice);
+            $this->adopt($booking, $fresh, $acceptedPrice, $chosen !== null);
 
             return ['ok' => true, 'researched' => false];
         }
 
         // The token itself has expired: find the same flight again. This is
         // the slow path (a full search), taken only when re-pricing failed.
-        $reconfirmed = $this->hold->reconfirm($booking, $acceptedPrice);
+        $reconfirmed = $this->hold->reconfirm($booking, $acceptedPrice, $offerOther, $chosen);
 
         if (! $reconfirmed['ok']) {
             return $this->refuse(
@@ -86,19 +90,21 @@ class SkylinkFareRefresh
                 $booking,
                 're-pricing failed ('.($selected['message'] ?? 'no message').'), then the fresh search could not reconfirm the fare: '.($reconfirmed['detail'] ?? 'no detail given'),
                 true,
-            ) + array_filter(['current_price' => $reconfirmed['current_price'] ?? null]);
+            ) + array_filter(['current_price' => $reconfirmed['current_price'] ?? null, 'flight' => $reconfirmed['flight'] ?? null]);
         }
 
-        $this->adopt($booking, $reconfirmed['flight'], $acceptedPrice);
+        $this->adopt($booking, $reconfirmed['flight'], $acceptedPrice, $chosen !== null);
 
         return ['ok' => true, 'researched' => true];
     }
 
-    private function adopt(FlightBooking $booking, array $fresh, ?float $acceptedPrice): void
+    private function adopt(FlightBooking $booking, array $fresh, ?float $acceptedPrice, bool $otherFare): void
     {
-        $acceptedPrice === null
-            ? $this->hold->adopt($booking, $fresh)
-            : $this->hold->adoptAcceptedPrice($booking, $fresh);
+        match (true) {
+            $otherFare => $this->hold->adoptOtherFare($booking, $fresh),
+            $acceptedPrice !== null => $this->hold->adoptAcceptedPrice($booking, $fresh),
+            default => $this->hold->adopt($booking, $fresh),
+        };
     }
 
     private function refuse(string $reason, FlightBooking $booking, string $detail, bool $researched): array

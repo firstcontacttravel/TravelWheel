@@ -209,7 +209,12 @@
             "markupPassengerCount": 3,
             "markupCategory": "from_nigeria",
             "markupCabin": "economy",
-            "matchKey": "AF149@2026-10-20T23:05|AF1080@2026-10-21T08:15#economy"
+            "matchKey": "AF149@2026-10-20T23:05|AF1080@2026-10-21T08:15#economy",
+            "fareFeatures": {
+                "checked": 46,
+                "refund": 1,
+                "change": 1
+            }
         },
         {
             "id": 1,
@@ -356,7 +361,12 @@
             "markupPassengerCount": 3,
             "markupCategory": "from_nigeria",
             "markupCabin": "economy",
-            "matchKey": "BA75@2026-10-20T10:30#economy"
+            "matchKey": "BA75@2026-10-20T10:30#economy",
+            "fareFeatures": {
+                "checked": 46,
+                "refund": 1,
+                "change": 1
+            }
         }
     ],
     "searchParamsStore": {

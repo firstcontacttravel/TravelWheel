@@ -1,6 +1,6 @@
 # SkyLink Hold and Pay Later: Implementation Plan
 
-Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phase 1 is built and tested locally, not committed. Phases 2-6 have not been started.**
+Status as of 2026-12-02: **The basic hold is on `main` (9 November, `9a7bc557`). Phases 1 and 2 are on `main`. Phases 3-6 have not been started.**
 
 ## What we are building
 
@@ -44,7 +44,7 @@ Problems 1 and 5 also affect ordinary SkyLink checkouts and TravelFlex bookings,
 | What counts as the same fare | Same flights, cabin, checked bags, cabin bags, refundable or not, changes allowed or not, and fare brand when both have one | Proposed |
 | Which other fare to offer | The cheapest with bags and rules at least as good, otherwise the cheapest | Proposed |
 | TravelFlex | Same exact-fare rule, but no alternative fare and no price drop, because the down payment was approved on one fare and one price | Proposed |
-| Staff bookings within 48 hours | Staff can still email a payment link. It lasts 2 hours, and isn't offered within 6 hours of departure | **Needs your answer before Phase 3** |
+| Staff bookings within 48 hours | Staff can still email a payment link. It lasts 2 hours, and isn't offered within 6 hours of departure | Agreed 2026-12-02 |
 
 The staff question matters because the admin books SkyLink flights **only** through this hold. Applying the 48-hour rule there would stop staff booking any SkyLink flight leaving within two days.
 
@@ -89,11 +89,15 @@ The staff question matters because the admin books SkyLink flights **only** thro
 
 ## Phase 2: Offer the other fare
 
+**Built 2026-12-02.** Checked in Chrome on desktop and at 390px with a stand-in for SkyLink, through to the payment page. The heading is "Your fare is no longer available", because we can't tell whether it sold out or was withdrawn.
+
+**Built alongside it: better fares on the results page.** The page shows one card per flight, at the cheapest fare, so refundable fares were hidden behind cheaper ones. Each card now lists the dearer fares on that flight that give more bags, a refund or changes, with their own Book now and TravelFlex buttons. This applies to searches run in parallel and to fares added after the first page. A first page filled by the loading page still shows every fare as its own card, as before.
+
 **Goal:** when the exact fare has gone but the flight hasn't, the customer can choose instead of starting again.
 
 **Build:**
 - `reconfirm()` returns the chosen alternative with `fare_differs`, already re-priced so the amount shown is real.
-- The existing price change page (`flights.price-change`) gains a second version, "Your fare has gone, but this flight is available":
+- The existing price change page (`flights.price-change`) gains a second version, "Your fare is no longer available":
     - Both fares side by side: price, checked bags, cabin bag, refunds and changes.
     - Anything worse is marked clearly.
     - Two buttons: "Continue with this fare" and "Go back to results".
@@ -124,7 +128,7 @@ The staff question matters because the admin books SkyLink flights **only** thro
     - If the departure time can't be read, no hold is offered.
 - **Button hidden, reason given:** inside 48 hours the checkout says "This flight leaves too soon to hold". If the limit passes while the form is open, the customer lands on the payment page with the same message.
 - **One hold:** choosing hold again keeps the original deadline, sends no second email and says when it closes. Changed traveller details are still saved.
-- **Staff bookings:** the admin follows the answer to the open question above, and gives the real reason when a fare can't be saved. It currently blames a WebFare every time.
+- **Staff bookings:** the admin follows the staff rule above, and gives the real reason when a fare can't be saved. It currently blames a WebFare every time.
 
 **Tests:**
 - Offered at 49 hours, not at 47. Not offered without a departure time.

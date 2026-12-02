@@ -34,10 +34,16 @@ class FlightMatch
         return implode('|', $legs).'#'.self::cabin($flight);
     }
 
-    /** Adds matchKey to each flight, for the results page's dedupe. */
+    /**
+     * Adds matchKey and fareFeatures to each flight: the results page shows
+     * one card per flight, with any better fares on it listed inside.
+     */
     public static function tag(array $flights): array
     {
-        return array_map(fn (array $flight): array => $flight + ['matchKey' => self::key($flight)], $flights);
+        return array_map(fn (array $flight): array => $flight + [
+            'matchKey' => self::key($flight),
+            'fareFeatures' => FareConditions::features($flight),
+        ], $flights);
     }
 
     private static function segmentKey(array $segment): string

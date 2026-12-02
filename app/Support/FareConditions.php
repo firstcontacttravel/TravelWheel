@@ -26,6 +26,115 @@ class FareConditions
             && self::brandsMatch(self::brand($held), self::brand($offer));
     }
 
+    /** Everything the held fare gave, the offer gives too. */
+    public static function atLeastAsGood(array $held, array $offer): bool
+    {
+        return ! in_array('less', self::differences($held, $offer), true);
+    }
+
+    /**
+     * What the offer gives more or less of than the held fare. Bags are
+     * compared by weight, counting a piece as 23 kg.
+     *
+     * @return array<string, 'less'|'more'> keyed as describe() is
+     */
+    public static function differences(array $held, array $offer): array
+    {
+        $rank = fn (array $flight): array => [
+            'checked' => self::weakest($flight, 'baggage', 23)['kg'] ?? 0,
+            'cabin' => self::weakest($flight, 'cabinBaggage', 7)['kg'] ?? 0,
+            'refund' => (int) self::refundable($flight),
+            'change' => match (self::changeable($flight)) {
+                true => 2, null => 1, false => 0
+            },
+        ];
+        $before = $rank($held);
+        $differences = [];
+
+        foreach ($rank($offer) as $key => $value) {
+            if ($value !== $before[$key]) {
+                $differences[$key] = $value < $before[$key] ? 'less' : 'more';
+            }
+        }
+
+        return $differences;
+    }
+
+    /**
+     * In words, for a customer choosing between two fares.
+     *
+     * @return array{checked: string, cabin: string, refund: string, change: string}
+     */
+    public static function describe(array $flight): array
+    {
+        return [
+            'checked' => self::weakest($flight, 'baggage', 23)['label'] ?? 'Not stated',
+            'cabin' => self::weakest($flight, 'cabinBaggage', 7)['label'] ?? 'Not stated',
+            'refund' => self::refundable($flight) ? 'Allowed' : 'Not allowed',
+            'change' => match (self::changeable($flight)) {
+                true => 'Allowed', false => 'Not allowed', null => 'Not stated'
+            },
+        ];
+    }
+
+    /**
+     * What the results page needs to tell a better fare on the same flight
+     * from a dearer copy of the same one. Cabin bags are left out: sources
+     * differ by a kilo on identical fares.
+     *
+     * @return array{checked: int, refund: int, change: int}
+     */
+    public static function features(array $flight): array
+    {
+        return [
+            'checked' => self::weakest($flight, 'baggage', 23)['kg'] ?? 0,
+            'refund' => (int) self::refundable($flight),
+            'change' => (int) (self::changeable($flight) === true),
+        ];
+    }
+
+    /**
+     * The smallest allowance on any leg, which is what a connecting passenger
+     * can actually take. Null when no leg states one.
+     *
+     * @return array{kg: int, label: string}|null
+     */
+    private static function weakest(array $flight, string $field, int $kgPerPiece): ?array
+    {
+        $values = [$flight['fareBreakdown'][0][$field][0] ?? null];
+
+        foreach (FlightMatch::segments($flight) as $segment) {
+            $values[] = $segment[$field] ?? null;
+        }
+
+        $allowances = [];
+
+        foreach (array_unique(array_map(self::allowance(...), $values)) as $value) {
+            if (! preg_match('/\d/', $value)) {
+                continue;
+            }
+
+            $pieces = preg_match('/(\d+)pc/', $value, $match) ? (int) $match[1] : null;
+            $kg = preg_match('/(\d+)kg/', $value, $match) ? (int) $match[1] : null;
+            $total = $pieces === null ? (int) $kg : $pieces * ($kg ?? $kgPerPiece);
+
+            $allowances[$total] = match (true) {
+                $total === 0 => 'None',
+                $pieces === null => $kg.' kg',
+                default => $pieces.' '.($pieces === 1 ? 'piece' : 'pieces').($kg ? ' of '.$kg.' kg' : ''),
+            };
+        }
+
+        if ($allowances === []) {
+            return null;
+        }
+
+        ksort($allowances);
+        $kg = array_key_first($allowances);
+
+        return ['kg' => $kg, 'label' => $allowances[$kg].(count($allowances) > 1 ? ' on some flights' : '')];
+    }
+
     /**
      * Checked and cabin allowance, overall and for each leg: some itineraries
      * allow less on one leg than the headline figure.
@@ -66,14 +175,15 @@ class FareConditions
 
     private static function refundable(array $flight): bool
     {
-        return (bool) ($flight['fareBreakdown'][0]['refundAllowed'] ?? $flight['isRefundable'] ?? false);
+        return filter_var($flight['fareBreakdown'][0]['refundAllowed'] ?? $flight['isRefundable'] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 
     private static function changeable(array $flight): ?bool
     {
         $value = $flight['fareBreakdown'][0]['changeAllowed'] ?? null;
 
-        return $value === null ? null : (bool) $value;
+        // TravelNext says "Yes" and "No".
+        return $value === null ? null : filter_var($value, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

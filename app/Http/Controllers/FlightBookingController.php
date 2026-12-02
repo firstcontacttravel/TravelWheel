@@ -27,6 +27,7 @@ use App\Services\TravelFlexApplicationService;
 use App\Services\TravelFlexFlowService;
 use App\Services\TravelFlexRiskAssessmentService;
 use App\Services\TravelnextFlightService;
+use App\Support\FareConditions;
 use App\Support\FlightDisplay;
 use App\Support\FlightMarkup;
 use Carbon\Carbon;
@@ -414,16 +415,10 @@ class FlightBookingController extends Controller
                     return $refused;
                 }
 
-                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking);
+                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking, offerOther: true);
 
                 if (! $refreshed['ok']) {
-                    if ($refreshed['reason'] === 'price_increased' && isset($refreshed['current_price'])) {
-                        return $this->_askToAcceptNewPrice($booking, (float) $refreshed['current_price']);
-                    }
-
-                    return $refreshed['reason'] === 'unconfirmed'
-                        ? redirect()->route('flights.payment.gateway')->withErrors(['error' => $refreshed['message']])
-                        : redirect()->route('air.flight-s')->with('fareUnavailable', ['message' => $refreshed['message'], 'alternate' => null]);
+                    return $this->_stopBeforePayment($booking, $refreshed);
                 }
 
                 $booking = $booking->fresh();
@@ -547,14 +542,36 @@ class FlightBookingController extends Controller
     }
 
     // =========================================================================
-    //  Fare rise before payment: show the new price and let the customer decide
+    //  Fare changed before payment: show what it is now and let the customer
+    //  decide — a higher price, or another fare on the same flight
     // =========================================================================
-    private function _askToAcceptNewPrice(FlightBooking $booking, float $newFare): \Illuminate\Http\RedirectResponse
+
+    /** The fare couldn't be refreshed as held, and nothing has been charged. */
+    private function _stopBeforePayment(FlightBooking $booking, array $refreshed): \Illuminate\Http\RedirectResponse
+    {
+        if ($refreshed['reason'] === 'price_increased' && isset($refreshed['current_price'])) {
+            return $this->_askToAcceptNewPrice($booking, (float) $refreshed['current_price']);
+        }
+
+        if ($refreshed['reason'] === 'fare_differs' && isset($refreshed['flight'])) {
+            return $this->_askToAcceptNewPrice($booking, (float) $refreshed['current_price'], $refreshed['flight']);
+        }
+
+        return $refreshed['reason'] === 'unconfirmed'
+            ? redirect()->route('flights.payment.gateway')->withErrors(['error' => $refreshed['message']])
+            : redirect()->route('air.flight-s')->with('fareUnavailable', ['message' => $refreshed['message'], 'alternate' => null]);
+    }
+
+    /**
+     * $otherFare: the fare being offered instead, when the customer's own has
+     * gone. Kept in the session, so the browser can't change what is agreed.
+     */
+    private function _askToAcceptNewPrice(FlightBooking $booking, float $newFare, ?array $otherFare = null): \Illuminate\Http\RedirectResponse
     {
         // flightBookingDbId too: a public booking made moments ago at Pay
         // isn't in the session yet, and _priceChangeBooking() checks it.
         session([
-            'corporatePriceChange' => ['booking_id' => $booking->id, 'new_fare' => $newFare],
+            'corporatePriceChange' => ['booking_id' => $booking->id, 'new_fare' => $newFare, 'other_fare' => $otherFare],
             'flightBookingDbId' => $booking->id,
             'bookingRef' => $booking->booking_ref,
         ]);
@@ -601,9 +618,21 @@ class FlightBookingController extends Controller
 
         $oldFare = (float) data_get($booking->flight_snapshot, 'price', 0);
         $newFare = (float) session('corporatePriceChange.new_fare');
+        $otherFare = session('corporatePriceChange.other_fare');
+        $held = (array) $booking->flight_snapshot;
 
         return view('livewire.pages.flight.flight-price-change', [
             'booking' => $booking,
+            'otherFare' => $otherFare ? [
+                'before' => FareConditions::describe($held),
+                'after' => FareConditions::describe($otherFare),
+                'differences' => FareConditions::differences($held, $otherFare),
+                'brands' => [$held['fareBrand'] ?? null, $otherFare['fareBrand'] ?? null],
+            ] : null,
+            'isPayLater' => app(FlightPlatformHold::class)->isPayLater($booking),
+            // Someone back from an email on another device has no results to
+            // return to.
+            'backUrl' => session('searchParamsStore') ? route('air.flight-s') : route('air'),
             'oldFare' => $oldFare,
             'newFare' => $newFare,
             'newTotal' => (float) $booking->total_price + $newFare - $oldFare,
@@ -624,22 +653,26 @@ class FlightBookingController extends Controller
         }
 
         $accepted = (float) session('corporatePriceChange.new_fare');
-        $result = $refresh->refresh($booking, $accepted);
+        $otherFare = session('corporatePriceChange.other_fare');
+        $before = (array) $booking->flight_snapshot;
+        $result = $refresh->refresh($booking, $accepted, offerOther: true, chosen: $otherFare);
 
         if (! $result['ok']) {
             if ($result['reason'] === 'price_increased' && isset($result['current_price'])) {
-                return $this->_askToAcceptNewPrice($booking, (float) $result['current_price'])
+                return $this->_askToAcceptNewPrice($booking, (float) $result['current_price'], $otherFare ? $result['flight'] : null)
                     ->with('priceRoseAgain', true);
             }
 
             return $result['reason'] === 'unconfirmed'
                 ? redirect()->route('flights.price-change')->withErrors(['error' => $result['message']])
-                : redirect()->route('air.flight-s')->with('fareUnavailable', ['message' => $result['message'], 'alternate' => null]);
+                : $this->_stopBeforePayment($booking, $result);
         }
 
         $booking->refresh();
 
-        if ($companyUser = app(CorporateContext::class)->user()) {
+        if ($otherFare) {
+            $this->_logOtherFareAccepted($booking, $before);
+        } elseif ($companyUser = app(CorporateContext::class)->user()) {
             ActivityLog::recordForCompanyUser(
                 $companyUser,
                 'company_fare_change_accepted',
@@ -653,6 +686,33 @@ class FlightBookingController extends Controller
         session(['bookingFlight' => $booking->flight_snapshot, 'flightBookingDbId' => $booking->id]);
 
         return redirect()->route('flights.payment.gateway')->with('status', 'The new fare has been applied. Nothing has been charged yet.');
+    }
+
+    /** What the customer gave up and got, on the booking's history. */
+    private function _logOtherFareAccepted(FlightBooking $booking, array $before): void
+    {
+        $after = (array) $booking->flight_snapshot;
+        $description = 'Accepted another fare on the same flight for '.$booking->booking_ref;
+        $details = [
+            'before' => ['fare' => $before['price'] ?? null] + FareConditions::describe($before),
+            'after' => ['fare' => $after['price'] ?? null] + FareConditions::describe($after),
+        ];
+
+        if ($companyUser = app(CorporateContext::class)->user()) {
+            ActivityLog::recordForCompanyUser($companyUser, 'flight_other_fare_accepted', $description, $booking, $details);
+
+            return;
+        }
+
+        // Written directly: record() would credit a member of staff who is
+        // signed in to the same browser with the customer's choice.
+        ActivityLog::query()->create([
+            'action' => 'flight_other_fare_accepted',
+            'description' => $description,
+            'subject_type' => $booking->getMorphClass(),
+            'subject_id' => $booking->getKey(),
+            'properties' => $details,
+        ]);
     }
 
     // =========================================================================
@@ -1644,17 +1704,10 @@ class FlightBookingController extends Controller
                     return $refused;
                 }
 
-                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking);
+                $refreshed = app(SkylinkFareRefresh::class)->refresh($booking, offerOther: true);
 
                 if (! $refreshed['ok']) {
-                    // The customer decides whether a higher fare is acceptable.
-                    if ($refreshed['reason'] === 'price_increased' && isset($refreshed['current_price'])) {
-                        return $this->_askToAcceptNewPrice($booking, (float) $refreshed['current_price']);
-                    }
-
-                    return $refreshed['reason'] === 'unconfirmed'
-                        ? redirect()->route('flights.payment.gateway')->withErrors(['error' => $refreshed['message']])
-                        : redirect()->route('air.flight-s')->with('fareUnavailable', ['message' => $refreshed['message'], 'alternate' => null]);
+                    return $this->_stopBeforePayment($booking, $refreshed);
                 }
 
                 $booking = $booking->fresh();
