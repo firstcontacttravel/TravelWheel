@@ -145,6 +145,9 @@
 
     
     <script src="{{ asset('js/flight-widget.js') }}?v={{ filemtime(public_path('js/flight-widget.js')) }}"></script>
+    @if ($seasonalEffect = \App\Support\SeasonalEffect::today())
+        <script src="{{ asset('js/seasonal-effects.js') }}?v={{ filemtime(public_path('js/seasonal-effects.js')) }}" data-effect="{{ $seasonalEffect }}" defer></script>
+    @endif
     @stack('scripts')
 
 </body>

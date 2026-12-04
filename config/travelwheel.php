@@ -83,6 +83,20 @@ return [
         'travel_assist' => ['name' => 'Travel Assist', 'pitch' => 'Yellow Card, extra luggage, flight assist and visa confirmation.', 'route' => 'air.support', 'icon' => 'assets/Support 70.png'],
     ],
 
+    /*
+    | Decoration falling over the public website at certain times of year.
+    | Dates are month-day, both included, in Lagos time, within one year. The
+    | names are the effects in public/js/seasonal-effects.js.
+    | Set SEASONAL_EFFECTS=false to turn them all off.
+    */
+    'seasonal_effects' => [
+        'enabled' => (bool) env('SEASONAL_EFFECTS', true),
+        'dates' => [
+            'snow' => ['from' => '12-01', 'until' => '12-31'],     // Christmas
+            'ribbons' => ['from' => '01-01', 'until' => '01-06'],  // New Year
+        ],
+    ],
+
     'admin_emails' => array_values(array_filter(array_map(
         static fn (string $email): string => strtolower(trim($email)),
         explode(',', (string) env('ADMIN_EMAILS', '')),
